@@ -1556,6 +1556,25 @@ pub fn save_config_to_path(path: &Path, config: &AppConfig) -> Result<(), String
     write_config_atomically(path, config)
 }
 
+/// Read-only view of the on-disk config while holding the config write lock.
+///
+/// This is the linearization point between config writers and refresh commits
+/// (`docs/refresh-pipeline.md` §3, §6): a commit validates the instance it is
+/// about to merge against exactly the config that is current at this moment,
+/// and no writer can interleave between the check and the merge. Like
+/// `load_config_forUpdate` it never creates or migrates, so it must not be
+/// called with a closure that takes the config write lock.
+pub(crate) fn with_config_read_lock<T>(
+    path: &Path,
+    read: impl FnOnce(&AppConfig) -> T,
+) -> Result<T, String> {
+    let _guard = config_write_mutex()
+        .lock()
+        .map_err(|_| "Config write lock poisoned".to_string())?;
+    let config = load_config_for_update(path)?;
+    Ok(read(&config))
+}
+
 /// Read-only load used inside a config transaction.
 ///
 /// Deliberately does not migrate/create: a transaction must not recursively
