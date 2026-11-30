@@ -1,0 +1,168 @@
+{
+  "configPresentationRevision": 1,
+  "contextId": "fixturectx00000001",
+  "instances": [
+    {
+      "flightId": 1,
+      "generation": 1,
+      "instanceId": "fixture-a",
+      "lastSuccessAt": "2026-11-30T09:50:00.000Z",
+      "phase": "running",
+      "rowIds": [
+        "fixture-a"
+      ],
+      "stale": false
+    },
+    {
+      "flightId": 2,
+      "generation": 1,
+      "instanceId": "fixture-b",
+      "lastSuccessAt": "2026-11-30T09:50:00.000Z",
+      "phase": "running",
+      "rowIds": [
+        "fixture-b"
+      ],
+      "stale": false
+    },
+    {
+      "flightId": 3,
+      "generation": 1,
+      "instanceId": "fixture-c",
+      "lastSuccessAt": "2026-11-30T09:50:00.000Z",
+      "phase": "running",
+      "rowIds": [
+        "fixture-c"
+      ],
+      "stale": false
+    },
+    {
+      "flightId": 4,
+      "generation": 1,
+      "instanceId": "fixture-d",
+      "lastSuccessAt": "2026-11-30T09:50:00.000Z",
+      "phase": "running",
+      "rowIds": [
+        "fixture-d"
+      ],
+      "stale": false
+    }
+  ],
+  "revision": 9,
+  "rounds": [
+    {
+      "accepted": 0,
+      "canceled": 0,
+      "failed": 0,
+      "refreshId": 1,
+      "scope": "all",
+      "startedAt": "2026-11-30T10:01:00.000Z",
+      "superseded": 0,
+      "terminal": 0,
+      "total": 4
+    }
+  ],
+  "schemaVersion": 1,
+  "sessionId": "fixture-session-0001",
+  "snapshot": {
+    "providers": [
+      {
+        "diagnostics": null,
+        "error": null,
+        "id": "fixture-a",
+        "metadata": null,
+        "name": "Fixture A",
+        "source": "remote",
+        "status": "ok",
+        "updatedAt": "2026-11-30T09:50:00.000Z",
+        "windows": [
+          {
+            "confidence": "exact",
+            "id": "weekly",
+            "label": "Weekly",
+            "limit": null,
+            "remainingPercent": 20.0,
+            "resetAt": "2026-12-07T00:00:00.000Z",
+            "resetText": null,
+            "unit": null,
+            "used": null,
+            "usedPercent": 80.0
+          }
+        ]
+      },
+      {
+        "diagnostics": null,
+        "error": null,
+        "id": "fixture-b",
+        "metadata": null,
+        "name": "Fixture B",
+        "source": "remote",
+        "status": "ok",
+        "updatedAt": "2026-11-30T09:50:00.000Z",
+        "windows": [
+          {
+            "confidence": "exact",
+            "id": "weekly",
+            "label": "Weekly",
+            "limit": null,
+            "remainingPercent": 30.0,
+            "resetAt": "2026-12-07T00:00:00.000Z",
+            "resetText": null,
+            "unit": null,
+            "used": null,
+            "usedPercent": 70.0
+          }
+        ]
+      },
+      {
+        "diagnostics": null,
+        "error": null,
+        "id": "fixture-c",
+        "metadata": null,
+        "name": "Fixture C",
+        "source": "remote",
+        "status": "ok",
+        "updatedAt": "2026-11-30T09:50:00.000Z",
+        "windows": [
+          {
+            "confidence": "exact",
+            "id": "weekly",
+            "label": "Weekly",
+            "limit": null,
+            "remainingPercent": 40.0,
+            "resetAt": "2026-12-07T00:00:00.000Z",
+            "resetText": null,
+            "unit": null,
+            "used": null,
+            "usedPercent": 60.0
+          }
+        ]
+      },
+      {
+        "diagnostics": null,
+        "error": null,
+        "id": "fixture-d",
+        "metadata": null,
+        "name": "Fixture D",
+        "source": "remote",
+        "status": "ok",
+        "updatedAt": "2026-11-30T09:50:00.000Z",
+        "windows": [
+          {
+            "confidence": "exact",
+            "id": "weekly",
+            "label": "Weekly",
+            "limit": null,
+            "remainingPercent": 50.0,
+            "resetAt": "2026-12-07T00:00:00.000Z",
+            "resetText": null,
+            "unit": null,
+            "used": null,
+            "usedPercent": 50.0
+          }
+        ]
+      }
+    ],
+    "refreshedAt": "2026-11-30T10:00:00.000Z",
+    "schemaVersion": 1
+  }
+}

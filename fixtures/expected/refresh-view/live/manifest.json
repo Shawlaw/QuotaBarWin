@@ -1,0 +1,1378 @@
+[
+  {
+    "assert": {
+      "active": true,
+      "configPresentationRevision": 1,
+      "instanceOrder": [
+        "fixture-a",
+        "fixture-b",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "instances": {
+        "fixture-a": {
+          "generation": 1,
+          "hasRow": true,
+          "phase": "running",
+          "stale": false
+        },
+        "fixture-b": {
+          "generation": 1,
+          "hasRow": true,
+          "phase": "running",
+          "stale": false
+        },
+        "fixture-c": {
+          "generation": 1,
+          "hasRow": true,
+          "phase": "running",
+          "stale": false
+        },
+        "fixture-d": {
+          "generation": 1,
+          "hasRow": true,
+          "phase": "running",
+          "stale": false
+        }
+      },
+      "refreshedAt": "2026-11-30T10:00:00.000Z",
+      "rowOrder": [
+        "fixture-a",
+        "fixture-b",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "rows": {
+        "fixture-a": {
+          "error": null,
+          "name": "Fixture A",
+          "remainingPercent": 20.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T09:50:00.000Z",
+          "usedPercent": 80.0
+        },
+        "fixture-b": {
+          "error": null,
+          "name": "Fixture B",
+          "remainingPercent": 30.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T09:50:00.000Z",
+          "usedPercent": 70.0
+        },
+        "fixture-c": {
+          "error": null,
+          "name": "Fixture C",
+          "remainingPercent": 40.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T09:50:00.000Z",
+          "usedPercent": 60.0
+        },
+        "fixture-d": {
+          "error": null,
+          "name": "Fixture D",
+          "remainingPercent": 50.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T09:50:00.000Z",
+          "usedPercent": 50.0
+        }
+      }
+    },
+    "contextId": "fixturectx00000001",
+    "file": "01-running.json",
+    "revision": 9,
+    "rounds": [
+      {
+        "accepted": 0,
+        "canceled": 0,
+        "failed": 0,
+        "refreshId": 1,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:01:00.000Z",
+        "superseded": 0,
+        "terminal": 0,
+        "total": 4
+      }
+    ],
+    "sessionId": "fixture-session-0001",
+    "step": "01",
+    "title": "Round 1: every instance runs on the legacy cache (80/70/60/50)"
+  },
+  {
+    "assert": {
+      "active": true,
+      "configPresentationRevision": 1,
+      "instanceOrder": [
+        "fixture-a",
+        "fixture-b",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "instances": {
+        "fixture-a": {
+          "generation": 1,
+          "hasRow": true,
+          "phase": "running",
+          "stale": false
+        },
+        "fixture-b": {
+          "generation": 1,
+          "hasRow": true,
+          "phase": "running",
+          "stale": false
+        },
+        "fixture-c": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-d": {
+          "generation": 1,
+          "hasRow": true,
+          "phase": "running",
+          "stale": false
+        }
+      },
+      "refreshedAt": "2026-11-30T10:00:00.000Z",
+      "rowOrder": [
+        "fixture-a",
+        "fixture-b",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "rows": {
+        "fixture-a": {
+          "error": null,
+          "name": "Fixture A",
+          "remainingPercent": 20.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T09:50:00.000Z",
+          "usedPercent": 80.0
+        },
+        "fixture-b": {
+          "error": null,
+          "name": "Fixture B",
+          "remainingPercent": 30.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T09:50:00.000Z",
+          "usedPercent": 70.0
+        },
+        "fixture-c": {
+          "error": null,
+          "name": "Fixture C",
+          "remainingPercent": 45.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:01:00.000Z",
+          "usedPercent": 55.0
+        },
+        "fixture-d": {
+          "error": null,
+          "name": "Fixture D",
+          "remainingPercent": 50.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T09:50:00.000Z",
+          "usedPercent": 50.0
+        }
+      }
+    },
+    "contextId": "fixturectx00000001",
+    "file": "02-c-accepted.json",
+    "revision": 10,
+    "rounds": [
+      {
+        "accepted": 1,
+        "canceled": 0,
+        "failed": 0,
+        "refreshId": 1,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:01:00.000Z",
+        "superseded": 0,
+        "terminal": 1,
+        "total": 4
+      }
+    ],
+    "sessionId": "fixture-session-0001",
+    "step": "02",
+    "title": "C commits while A, B and D are held on their barriers"
+  },
+  {
+    "assert": {
+      "active": true,
+      "configPresentationRevision": 1,
+      "instanceOrder": [
+        "fixture-a",
+        "fixture-b",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "instances": {
+        "fixture-a": {
+          "generation": 1,
+          "hasRow": true,
+          "phase": "running",
+          "stale": false
+        },
+        "fixture-b": {
+          "generation": 1,
+          "hasRow": true,
+          "phase": "running",
+          "stale": false
+        },
+        "fixture-c": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-d": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        }
+      },
+      "refreshedAt": "2026-11-30T10:00:00.000Z",
+      "rowOrder": [
+        "fixture-a",
+        "fixture-b",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "rows": {
+        "fixture-a": {
+          "error": null,
+          "name": "Fixture A",
+          "remainingPercent": 20.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T09:50:00.000Z",
+          "usedPercent": 80.0
+        },
+        "fixture-b": {
+          "error": null,
+          "name": "Fixture B",
+          "remainingPercent": 30.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T09:50:00.000Z",
+          "usedPercent": 70.0
+        },
+        "fixture-c": {
+          "error": null,
+          "name": "Fixture C",
+          "remainingPercent": 45.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:01:00.000Z",
+          "usedPercent": 55.0
+        },
+        "fixture-d": {
+          "error": null,
+          "name": "Fixture D",
+          "remainingPercent": 55.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:01:00.200Z",
+          "usedPercent": 45.0
+        }
+      }
+    },
+    "contextId": "fixturectx00000001",
+    "file": "03-d-accepted.json",
+    "revision": 11,
+    "rounds": [
+      {
+        "accepted": 2,
+        "canceled": 0,
+        "failed": 0,
+        "refreshId": 1,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:01:00.000Z",
+        "superseded": 0,
+        "terminal": 2,
+        "total": 4
+      }
+    ],
+    "sessionId": "fixture-session-0001",
+    "step": "03",
+    "title": "D commits; A and B are still held and the round is unfinished"
+  },
+  {
+    "assert": {
+      "active": true,
+      "configPresentationRevision": 1,
+      "instanceOrder": [
+        "fixture-a",
+        "fixture-b",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "instances": {
+        "fixture-a": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-b": {
+          "generation": 1,
+          "hasRow": true,
+          "phase": "running",
+          "stale": false
+        },
+        "fixture-c": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-d": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        }
+      },
+      "refreshedAt": "2026-11-30T10:00:00.000Z",
+      "rowOrder": [
+        "fixture-a",
+        "fixture-b",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "rows": {
+        "fixture-a": {
+          "error": null,
+          "name": "Fixture A",
+          "remainingPercent": 25.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:01:00.400Z",
+          "usedPercent": 75.0
+        },
+        "fixture-b": {
+          "error": null,
+          "name": "Fixture B",
+          "remainingPercent": 30.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T09:50:00.000Z",
+          "usedPercent": 70.0
+        },
+        "fixture-c": {
+          "error": null,
+          "name": "Fixture C",
+          "remainingPercent": 45.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:01:00.000Z",
+          "usedPercent": 55.0
+        },
+        "fixture-d": {
+          "error": null,
+          "name": "Fixture D",
+          "remainingPercent": 55.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:01:00.200Z",
+          "usedPercent": 45.0
+        }
+      }
+    },
+    "contextId": "fixturectx00000001",
+    "file": "04-a-accepted.json",
+    "revision": 12,
+    "rounds": [
+      {
+        "accepted": 3,
+        "canceled": 0,
+        "failed": 0,
+        "refreshId": 1,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:01:00.000Z",
+        "superseded": 0,
+        "terminal": 3,
+        "total": 4
+      }
+    ],
+    "sessionId": "fixture-session-0001",
+    "step": "04",
+    "title": "A commits; only B is still in flight"
+  },
+  {
+    "assert": {
+      "active": false,
+      "configPresentationRevision": 1,
+      "instanceOrder": [
+        "fixture-a",
+        "fixture-b",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "instances": {
+        "fixture-a": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-b": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "failed",
+          "phase": "idle",
+          "stale": true
+        },
+        "fixture-c": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-d": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        }
+      },
+      "refreshedAt": "2026-11-30T10:01:00.600Z",
+      "rowOrder": [
+        "fixture-a",
+        "fixture-b",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "rows": {
+        "fixture-a": {
+          "error": null,
+          "name": "Fixture A",
+          "remainingPercent": 25.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:01:00.400Z",
+          "usedPercent": 75.0
+        },
+        "fixture-b": {
+          "error": "Remote provider exited with a non-zero status",
+          "name": "Fixture B",
+          "remainingPercent": 30.0,
+          "status": "stale",
+          "updatedAt": "2026-11-30T09:50:00.000Z",
+          "usedPercent": 70.0
+        },
+        "fixture-c": {
+          "error": null,
+          "name": "Fixture C",
+          "remainingPercent": 45.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:01:00.000Z",
+          "usedPercent": 55.0
+        },
+        "fixture-d": {
+          "error": null,
+          "name": "Fixture D",
+          "remainingPercent": 55.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:01:00.200Z",
+          "usedPercent": 45.0
+        }
+      }
+    },
+    "contextId": "fixturectx00000001",
+    "file": "05-b-failed-stale.json",
+    "revision": 14,
+    "rounds": [
+      {
+        "accepted": 3,
+        "canceled": 0,
+        "failed": 1,
+        "finishedAt": "2026-11-30T10:01:00.600Z",
+        "refreshId": 1,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:01:00.000Z",
+        "superseded": 0,
+        "terminal": 4,
+        "total": 4
+      }
+    ],
+    "sessionId": "fixture-session-0001",
+    "step": "05",
+    "title": "B fails after the runner's retries: its cached row is kept stale and round 1 finishes (refreshedAt moves)"
+  },
+  {
+    "assert": {
+      "active": true,
+      "configPresentationRevision": 2,
+      "instanceOrder": [
+        "fixture-b",
+        "fixture-a",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "instances": {
+        "fixture-a": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "running",
+          "stale": false
+        },
+        "fixture-b": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-c": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-d": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        }
+      },
+      "refreshedAt": "2026-11-30T10:01:00.600Z",
+      "rowOrder": [
+        "fixture-b",
+        "fixture-a",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "rows": {
+        "fixture-a": {
+          "error": null,
+          "name": "Fixture A",
+          "remainingPercent": 25.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:01:00.400Z",
+          "usedPercent": 75.0
+        },
+        "fixture-b": {
+          "error": null,
+          "name": "Fixture B renamed",
+          "remainingPercent": 30.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:02:00.000Z",
+          "usedPercent": 70.0
+        },
+        "fixture-c": {
+          "error": null,
+          "name": "Fixture C",
+          "remainingPercent": 45.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:02:00.000Z",
+          "usedPercent": 55.0
+        },
+        "fixture-d": {
+          "error": null,
+          "name": "Fixture D",
+          "remainingPercent": 55.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:02:00.000Z",
+          "usedPercent": 45.0
+        }
+      }
+    },
+    "contextId": "fixturectx00000001",
+    "file": "07-presentation-change.json",
+    "revision": 26,
+    "rounds": [
+      {
+        "accepted": 3,
+        "canceled": 0,
+        "failed": 1,
+        "finishedAt": "2026-11-30T10:01:00.600Z",
+        "refreshId": 1,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:01:00.000Z",
+        "superseded": 0,
+        "terminal": 4,
+        "total": 4
+      },
+      {
+        "accepted": 3,
+        "canceled": 0,
+        "failed": 0,
+        "refreshId": 2,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:02:00.000Z",
+        "superseded": 0,
+        "terminal": 3,
+        "total": 4
+      }
+    ],
+    "sessionId": "fixture-session-0001",
+    "step": "07",
+    "title": "Round 2: B renamed and moved first while A is still running; rows kept"
+  },
+  {
+    "assert": {
+      "active": false,
+      "configPresentationRevision": 2,
+      "instanceOrder": [
+        "fixture-b",
+        "fixture-a",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "instances": {
+        "fixture-a": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-b": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-c": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-d": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        }
+      },
+      "refreshedAt": "2026-11-30T10:02:00.500Z",
+      "rowOrder": [
+        "fixture-b",
+        "fixture-a",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "rows": {
+        "fixture-a": {
+          "error": null,
+          "name": "Fixture A",
+          "remainingPercent": 25.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:02:00.500Z",
+          "usedPercent": 75.0
+        },
+        "fixture-b": {
+          "error": null,
+          "name": "Fixture B renamed",
+          "remainingPercent": 30.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:02:00.000Z",
+          "usedPercent": 70.0
+        },
+        "fixture-c": {
+          "error": null,
+          "name": "Fixture C",
+          "remainingPercent": 45.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:02:00.000Z",
+          "usedPercent": 55.0
+        },
+        "fixture-d": {
+          "error": null,
+          "name": "Fixture D",
+          "remainingPercent": 55.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:02:00.000Z",
+          "usedPercent": 45.0
+        }
+      }
+    },
+    "contextId": "fixturectx00000001",
+    "file": "08-second-finished.json",
+    "revision": 28,
+    "rounds": [
+      {
+        "accepted": 3,
+        "canceled": 0,
+        "failed": 1,
+        "finishedAt": "2026-11-30T10:01:00.600Z",
+        "refreshId": 1,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:01:00.000Z",
+        "superseded": 0,
+        "terminal": 4,
+        "total": 4
+      },
+      {
+        "accepted": 4,
+        "canceled": 0,
+        "failed": 0,
+        "finishedAt": "2026-11-30T10:02:00.500Z",
+        "refreshId": 2,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:02:00.000Z",
+        "superseded": 0,
+        "terminal": 4,
+        "total": 4
+      }
+    ],
+    "sessionId": "fixture-session-0001",
+    "step": "08",
+    "title": "A commits: round 2 finishes with every instance accepted"
+  },
+  {
+    "assert": {
+      "active": true,
+      "configPresentationRevision": 2,
+      "instanceOrder": [
+        "fixture-b",
+        "fixture-a",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "instances": {
+        "fixture-a": {
+          "generation": 2,
+          "hasRow": false,
+          "outcome": "superseded",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-b": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-c": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-d": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        }
+      },
+      "refreshedAt": "2026-11-30T10:02:00.500Z",
+      "rowOrder": [
+        "fixture-b",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "rows": {
+        "fixture-b": {
+          "error": null,
+          "name": "Fixture B renamed",
+          "remainingPercent": 30.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:03:00.000Z",
+          "usedPercent": 70.0
+        },
+        "fixture-c": {
+          "error": null,
+          "name": "Fixture C",
+          "remainingPercent": 45.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:03:00.000Z",
+          "usedPercent": 55.0
+        },
+        "fixture-d": {
+          "error": null,
+          "name": "Fixture D",
+          "remainingPercent": 55.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:03:00.000Z",
+          "usedPercent": 45.0
+        }
+      }
+    },
+    "contextId": "fixturectx00000001",
+    "file": "09-generation-change.json",
+    "revision": 40,
+    "rounds": [
+      {
+        "accepted": 3,
+        "canceled": 0,
+        "failed": 1,
+        "finishedAt": "2026-11-30T10:01:00.600Z",
+        "refreshId": 1,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:01:00.000Z",
+        "superseded": 0,
+        "terminal": 4,
+        "total": 4
+      },
+      {
+        "accepted": 4,
+        "canceled": 0,
+        "failed": 0,
+        "finishedAt": "2026-11-30T10:02:00.500Z",
+        "refreshId": 2,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:02:00.000Z",
+        "superseded": 0,
+        "terminal": 4,
+        "total": 4
+      },
+      {
+        "accepted": 3,
+        "canceled": 0,
+        "failed": 0,
+        "refreshId": 3,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:03:00.000Z",
+        "superseded": 0,
+        "terminal": 3,
+        "total": 4
+      }
+    ],
+    "sessionId": "fixture-session-0001",
+    "step": "09",
+    "title": "Round 3: A's env binding changed, so A moves to generation 2 and its rows are dropped (urgent flush) while its old flight still runs"
+  },
+  {
+    "assert": {
+      "active": true,
+      "configPresentationRevision": 2,
+      "instanceOrder": [
+        "fixture-b",
+        "fixture-a",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "instances": {
+        "fixture-a": {
+          "generation": 2,
+          "hasRow": false,
+          "outcome": "superseded",
+          "phase": "queued",
+          "stale": false
+        },
+        "fixture-b": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-c": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-d": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        }
+      },
+      "refreshedAt": "2026-11-30T10:02:00.500Z",
+      "rowOrder": [
+        "fixture-b",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "rows": {
+        "fixture-b": {
+          "error": null,
+          "name": "Fixture B renamed",
+          "remainingPercent": 30.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:03:00.000Z",
+          "usedPercent": 70.0
+        },
+        "fixture-c": {
+          "error": null,
+          "name": "Fixture C",
+          "remainingPercent": 45.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:03:00.000Z",
+          "usedPercent": 55.0
+        },
+        "fixture-d": {
+          "error": null,
+          "name": "Fixture D",
+          "remainingPercent": 55.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:03:00.000Z",
+          "usedPercent": 45.0
+        }
+      }
+    },
+    "contextId": "fixturectx00000001",
+    "file": "10-requeued-behind-old-flight.json",
+    "revision": 41,
+    "rounds": [
+      {
+        "accepted": 3,
+        "canceled": 0,
+        "failed": 1,
+        "finishedAt": "2026-11-30T10:01:00.600Z",
+        "refreshId": 1,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:01:00.000Z",
+        "superseded": 0,
+        "terminal": 4,
+        "total": 4
+      },
+      {
+        "accepted": 4,
+        "canceled": 0,
+        "failed": 0,
+        "finishedAt": "2026-11-30T10:02:00.500Z",
+        "refreshId": 2,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:02:00.000Z",
+        "superseded": 0,
+        "terminal": 4,
+        "total": 4
+      },
+      {
+        "accepted": 3,
+        "canceled": 0,
+        "failed": 0,
+        "refreshId": 3,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:03:00.000Z",
+        "superseded": 0,
+        "terminal": 3,
+        "total": 4
+      },
+      {
+        "accepted": 0,
+        "canceled": 0,
+        "failed": 0,
+        "refreshId": 4,
+        "scope": "provider",
+        "startedAt": "2026-11-30T10:03:00.200Z",
+        "superseded": 0,
+        "targetId": "fixture-a",
+        "terminal": 0,
+        "total": 1
+      }
+    ],
+    "sessionId": "fixture-session-0001",
+    "step": "10",
+    "title": "A provider ticket queues generation 2 of A behind its running generation 1; two rounds are open"
+  },
+  {
+    "assert": {
+      "active": true,
+      "configPresentationRevision": 2,
+      "instanceOrder": [
+        "fixture-b",
+        "fixture-a",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "instances": {
+        "fixture-a": {
+          "generation": 2,
+          "hasRow": false,
+          "outcome": "superseded",
+          "phase": "queued",
+          "stale": false
+        },
+        "fixture-b": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-c": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-d": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        }
+      },
+      "refreshedAt": "2026-11-30T10:03:00.400Z",
+      "rowOrder": [
+        "fixture-b",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "rows": {
+        "fixture-b": {
+          "error": null,
+          "name": "Fixture B renamed",
+          "remainingPercent": 30.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:03:00.000Z",
+          "usedPercent": 70.0
+        },
+        "fixture-c": {
+          "error": null,
+          "name": "Fixture C",
+          "remainingPercent": 45.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:03:00.000Z",
+          "usedPercent": 55.0
+        },
+        "fixture-d": {
+          "error": null,
+          "name": "Fixture D",
+          "remainingPercent": 55.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:03:00.000Z",
+          "usedPercent": 45.0
+        }
+      }
+    },
+    "contextId": "fixturectx00000001",
+    "file": "11-superseded-then-requeued.json",
+    "revision": 42,
+    "rounds": [
+      {
+        "accepted": 3,
+        "canceled": 0,
+        "failed": 1,
+        "finishedAt": "2026-11-30T10:01:00.600Z",
+        "refreshId": 1,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:01:00.000Z",
+        "superseded": 0,
+        "terminal": 4,
+        "total": 4
+      },
+      {
+        "accepted": 4,
+        "canceled": 0,
+        "failed": 0,
+        "finishedAt": "2026-11-30T10:02:00.500Z",
+        "refreshId": 2,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:02:00.000Z",
+        "superseded": 0,
+        "terminal": 4,
+        "total": 4
+      },
+      {
+        "accepted": 3,
+        "canceled": 0,
+        "failed": 0,
+        "finishedAt": "2026-11-30T10:03:00.400Z",
+        "refreshId": 3,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:03:00.000Z",
+        "superseded": 1,
+        "terminal": 4,
+        "total": 4
+      },
+      {
+        "accepted": 0,
+        "canceled": 0,
+        "failed": 0,
+        "refreshId": 4,
+        "scope": "provider",
+        "startedAt": "2026-11-30T10:03:00.200Z",
+        "superseded": 0,
+        "targetId": "fixture-a",
+        "terminal": 0,
+        "total": 1
+      }
+    ],
+    "sessionId": "fixture-session-0001",
+    "step": "11",
+    "title": "A's generation-1 flight lands as superseded: round 3 finishes and generation 2 is still queued"
+  },
+  {
+    "assert": {
+      "active": true,
+      "configPresentationRevision": 2,
+      "instanceOrder": [
+        "fixture-b",
+        "fixture-a",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "instances": {
+        "fixture-a": {
+          "generation": 2,
+          "hasRow": false,
+          "outcome": "superseded",
+          "phase": "running",
+          "stale": false
+        },
+        "fixture-b": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-c": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-d": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        }
+      },
+      "refreshedAt": "2026-11-30T10:03:00.400Z",
+      "rowOrder": [
+        "fixture-b",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "rows": {
+        "fixture-b": {
+          "error": null,
+          "name": "Fixture B renamed",
+          "remainingPercent": 30.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:03:00.000Z",
+          "usedPercent": 70.0
+        },
+        "fixture-c": {
+          "error": null,
+          "name": "Fixture C",
+          "remainingPercent": 45.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:03:00.000Z",
+          "usedPercent": 55.0
+        },
+        "fixture-d": {
+          "error": null,
+          "name": "Fixture D",
+          "remainingPercent": 55.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:03:00.000Z",
+          "usedPercent": 45.0
+        }
+      }
+    },
+    "contextId": "fixturectx00000001",
+    "file": "12-gen2-running.json",
+    "revision": 43,
+    "rounds": [
+      {
+        "accepted": 3,
+        "canceled": 0,
+        "failed": 1,
+        "finishedAt": "2026-11-30T10:01:00.600Z",
+        "refreshId": 1,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:01:00.000Z",
+        "superseded": 0,
+        "terminal": 4,
+        "total": 4
+      },
+      {
+        "accepted": 4,
+        "canceled": 0,
+        "failed": 0,
+        "finishedAt": "2026-11-30T10:02:00.500Z",
+        "refreshId": 2,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:02:00.000Z",
+        "superseded": 0,
+        "terminal": 4,
+        "total": 4
+      },
+      {
+        "accepted": 3,
+        "canceled": 0,
+        "failed": 0,
+        "finishedAt": "2026-11-30T10:03:00.400Z",
+        "refreshId": 3,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:03:00.000Z",
+        "superseded": 1,
+        "terminal": 4,
+        "total": 4
+      },
+      {
+        "accepted": 0,
+        "canceled": 0,
+        "failed": 0,
+        "refreshId": 4,
+        "scope": "provider",
+        "startedAt": "2026-11-30T10:03:00.200Z",
+        "superseded": 0,
+        "targetId": "fixture-a",
+        "terminal": 0,
+        "total": 1
+      }
+    ],
+    "sessionId": "fixture-session-0001",
+    "step": "12",
+    "title": "Generation 2 starts once the old worker has exited; A is a placeholder again"
+  },
+  {
+    "assert": {
+      "active": false,
+      "configPresentationRevision": 2,
+      "instanceOrder": [
+        "fixture-b",
+        "fixture-a",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "instances": {
+        "fixture-a": {
+          "generation": 2,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-b": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-c": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        },
+        "fixture-d": {
+          "generation": 1,
+          "hasRow": true,
+          "outcome": "accepted",
+          "phase": "idle",
+          "stale": false
+        }
+      },
+      "refreshedAt": "2026-11-30T10:03:00.600Z",
+      "rowOrder": [
+        "fixture-b",
+        "fixture-a",
+        "fixture-c",
+        "fixture-d"
+      ],
+      "rows": {
+        "fixture-a": {
+          "error": null,
+          "name": "Fixture A",
+          "remainingPercent": 60.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:03:00.600Z",
+          "usedPercent": 40.0
+        },
+        "fixture-b": {
+          "error": null,
+          "name": "Fixture B renamed",
+          "remainingPercent": 30.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:03:00.000Z",
+          "usedPercent": 70.0
+        },
+        "fixture-c": {
+          "error": null,
+          "name": "Fixture C",
+          "remainingPercent": 45.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:03:00.000Z",
+          "usedPercent": 55.0
+        },
+        "fixture-d": {
+          "error": null,
+          "name": "Fixture D",
+          "remainingPercent": 55.0,
+          "status": "ok",
+          "updatedAt": "2026-11-30T10:03:00.000Z",
+          "usedPercent": 45.0
+        }
+      }
+    },
+    "contextId": "fixturectx00000001",
+    "file": "13-gen2-accepted.json",
+    "revision": 45,
+    "rounds": [
+      {
+        "accepted": 3,
+        "canceled": 0,
+        "failed": 1,
+        "finishedAt": "2026-11-30T10:01:00.600Z",
+        "refreshId": 1,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:01:00.000Z",
+        "superseded": 0,
+        "terminal": 4,
+        "total": 4
+      },
+      {
+        "accepted": 4,
+        "canceled": 0,
+        "failed": 0,
+        "finishedAt": "2026-11-30T10:02:00.500Z",
+        "refreshId": 2,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:02:00.000Z",
+        "superseded": 0,
+        "terminal": 4,
+        "total": 4
+      },
+      {
+        "accepted": 3,
+        "canceled": 0,
+        "failed": 0,
+        "finishedAt": "2026-11-30T10:03:00.400Z",
+        "refreshId": 3,
+        "scope": "all",
+        "startedAt": "2026-11-30T10:03:00.000Z",
+        "superseded": 1,
+        "terminal": 4,
+        "total": 4
+      },
+      {
+        "accepted": 1,
+        "canceled": 0,
+        "failed": 0,
+        "finishedAt": "2026-11-30T10:03:00.600Z",
+        "refreshId": 4,
+        "scope": "provider",
+        "startedAt": "2026-11-30T10:03:00.200Z",
+        "superseded": 0,
+        "targetId": "fixture-a",
+        "terminal": 1,
+        "total": 1
+      }
+    ],
+    "sessionId": "fixture-session-0001",
+    "step": "13",
+    "title": "Generation 2 of A is accepted with the new account's value; round 4 finishes"
+  }
+]
