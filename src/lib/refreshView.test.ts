@@ -12,6 +12,8 @@ import {
   isRefreshActive,
   isRefreshViewNewer,
   parseRefreshView,
+  reduceRefreshViewEvent,
+  reduceRefreshViewRead,
   sameRefreshIdentity
 } from "./refreshView";
 
@@ -214,6 +216,119 @@ describe("isRefreshViewNewer", () => {
     const incoming = { ...load(generationChange), contextId: "fixturectx00000002" };
 
     expect(isRefreshViewNewer(incoming, current)).toBe(false);
+  });
+});
+
+describe("reduceRefreshViewEvent", () => {
+  test("folds_out_of_order_events_1_3_2_so_3_wins", () => {
+    const revision1 = load(pending);
+    const revision3 = load(cFirst);
+    let view: RefreshView | null = null;
+
+    for (const incoming of [revision1, revision3, load(staleRevision)]) {
+      const result = reduceRefreshViewEvent(view, incoming);
+      if (result.changed) {
+        view = result.view;
+      }
+    }
+
+    expect(view).toBe(revision3);
+    // The full envelope carries every row: nothing from the skipped revision 2 is lost.
+    expect(view?.snapshot?.providers.map((provider) => provider.windows[0].usedPercent)).toEqual([
+      80, 70, 55, 45
+    ]);
+  });
+
+  test("is_idempotent_for_a_duplicate_revision_and_keeps_the_same_object", () => {
+    const current = load(cFirst);
+    const duplicate = { ...current };
+
+    const result = reduceRefreshViewEvent(current, duplicate);
+
+    expect(result).toEqual({ view: current, outcome: "unchanged", changed: false });
+    expect(result.view).toBe(current);
+  });
+
+  test("reports_stale_and_foreign_without_switching", () => {
+    const current = load(cFirst);
+
+    expect(reduceRefreshViewEvent(current, load(staleRevision))).toEqual({
+      view: current,
+      outcome: "stale",
+      changed: false
+    });
+    expect(
+      reduceRefreshViewEvent(current, { ...load(generationChange), sessionId: "fixture-session-0002" })
+    ).toEqual({ view: current, outcome: "foreign", changed: false });
+    expect(
+      reduceRefreshViewEvent(current, { ...load(generationChange), contextId: "fixturectx00000002" })
+    ).toEqual({ view: current, outcome: "foreign", changed: false });
+  });
+});
+
+describe("reduceRefreshViewRead", () => {
+  test.each(["initial", "revalidate"] as const)(
+    "ignores_an_older_same_identity_read_with_source_%s",
+    (source) => {
+      const current = load(cFirst);
+
+      const result = reduceRefreshViewRead(current, load(staleRevision), source);
+
+      expect(result).toEqual({ view: current, outcome: "stale", changed: false });
+      expect(result.view).toBe(current);
+    }
+  );
+
+  test("keeps_the_current_object_when_a_read_repeats_the_current_revision", () => {
+    const current = load(cFirst);
+
+    const result = reduceRefreshViewRead(current, { ...current }, "revalidate");
+
+    expect(result).toEqual({ view: current, outcome: "unchanged", changed: false });
+    expect(result.view).toBe(current);
+  });
+
+  test("applies_a_newer_same_identity_read", () => {
+    const read = load(generationChange);
+
+    expect(reduceRefreshViewRead(load(cFirst), read, "revalidate")).toEqual({
+      view: read,
+      outcome: "applied",
+      changed: true
+    });
+    expect(reduceRefreshViewRead(null, read, "initial")).toEqual({
+      view: read,
+      outcome: "applied",
+      changed: true
+    });
+  });
+
+  test("switches_session_or_context_only_from_an_authoritative_read", () => {
+    const current = load(pending);
+    const otherSession = { ...load(generationChange), sessionId: "fixture-session-0002" };
+    const otherContext = { ...load(generationChange), contextId: "fixturectx00000002" };
+
+    for (const source of ["initial", "revalidate"] as const) {
+      expect(reduceRefreshViewRead(current, otherSession, source)).toEqual({
+        view: otherSession,
+        outcome: "switched",
+        changed: true
+      });
+      expect(reduceRefreshViewRead(current, otherContext, source).outcome).toBe("switched");
+    }
+
+    // A legacy value (legacy command return or `snapshot-refreshed`) is never authoritative.
+    expect(reduceRefreshViewRead(current, otherSession, "legacy")).toEqual({
+      view: current,
+      outcome: "foreign",
+      changed: false
+    });
+    expect(reduceRefreshViewRead(current, otherContext, "legacy").outcome).toBe("foreign");
+    expect(reduceRefreshViewRead(current, load(cFirst), "legacy")).toEqual({
+      view: load(cFirst),
+      outcome: "applied",
+      changed: true
+    });
   });
 });
 
