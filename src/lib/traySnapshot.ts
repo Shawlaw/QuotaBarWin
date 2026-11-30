@@ -1,6 +1,14 @@
 import type { ResolvedLanguage } from "../i18n/catalog";
 import { copyImageToClipboard } from "./api";
 import { visibleAppVersion } from "./appVersion";
+import { instanceById } from "./refreshView";
+import type {
+  AppConfig,
+  ProviderSnapshot,
+  RefreshInstancePhase,
+  RefreshOutcome,
+  RefreshView,
+} from "../types";
 
 const APP_ICON_URL = new URL("../../src-tauri/icons/128x128.png", import.meta.url).href;
 const CAPTURE_SCALE = 2;
@@ -164,4 +172,165 @@ export async function captureTrayImageToClipboard({
     height: canvas.height,
     rgbaBase64: encodeBase64(pixels.data),
   });
+}
+
+// --- Tray projection (progressive refresh) -----------------------------------
+//
+// The tray popup draws `RefreshView.snapshot` as it arrives: every accepted
+// group updates only its own card, instances without an accepted row get a
+// local placeholder, and nothing waits for the whole round.
+
+/** One Provider card of the tray popup. */
+export type TrayProviderEntry = {
+  /**
+   * The row to draw (or a local placeholder row for an instance that has no
+   * accepted row yet). Keeps its object identity across views while its
+   * content is unchanged, so a memoized card can skip re-rendering.
+   */
+  provider: ProviderSnapshot;
+  /** Progress of the owning instance; drives the small "Queued"/"Refreshing" hint. */
+  phase: RefreshInstancePhase;
+  /** No accepted row exists for this instance: the card draws a "—" placeholder. */
+  pending: boolean;
+};
+
+/** Terminal outcomes that leave an instance without data in an error state. */
+const ERROR_OUTCOMES: readonly RefreshOutcome[] = ["failed", "internal-error"];
+
+/** Drawn instead of quota values while an instance has no accepted row. Never 0%, never a full bar. */
+export const TRAY_PENDING_PLACEHOLDER = "—";
+
+/** Structural equality for JSON-like payload values (they never contain cycles). */
+function sameJsonValue(left: unknown, right: unknown): boolean {
+  if (left === right) {
+    return true;
+  }
+  if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) {
+    return false;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((item, index) => sameJsonValue(item, right[index]))
+    );
+  }
+
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftRecord);
+  return (
+    leftKeys.length === Object.keys(rightRecord).length &&
+    leftKeys.every(
+      (key) => key in rightRecord && sameJsonValue(leftRecord[key], rightRecord[key]),
+    )
+  );
+}
+
+/** True when two `ProviderSnapshot` rows have the same content, whatever their object identity. */
+export function sameProviderSnapshot(left: ProviderSnapshot, right: ProviderSnapshot): boolean {
+  return sameJsonValue(left, right);
+}
+
+function placeholderFor(instanceId: string, name: string, failed: boolean): ProviderSnapshot {
+  return {
+    id: instanceId,
+    name,
+    status: failed ? "error" : "unknown",
+    source: "remote",
+    updatedAt: null,
+    windows: [],
+    error: null,
+    diagnostics: null,
+    metadata: null,
+  };
+}
+
+function shareIdentity(
+  previous: ReadonlyMap<string, ProviderSnapshot> | null,
+  row: ProviderSnapshot,
+): ProviderSnapshot {
+  const before = previous?.get(row.id);
+  return before !== undefined && sameProviderSnapshot(before, row) ? before : row;
+}
+
+/**
+ * Projects the authoritative view onto the tray cards, in the snapshot's
+ * order (the backend already filters, names and sorts it by the config).
+ *
+ * - Rows of the snapshot become cards; a row without windows draws a "—"
+ *   placeholder instead of values.
+ * - An instance that has no row yet is added as a placeholder card while it
+ *   is queued/running (first fetch) or ended in an error without cache, so
+ *   neither case can look like 0% or like permanent loading. Idle instances
+ *   without a row (never refreshed, disabled, superseded) stay hidden.
+ * - `previous` restores the identity of unchanged rows: IPC deserialization
+ *   yields fresh objects per event, and this is what lets a memoized card
+ *   skip re-rendering when only another Provider committed.
+ */
+export function projectTrayEntries(
+  view: RefreshView | null,
+  config: AppConfig | null,
+  previous: ReadonlyMap<string, ProviderSnapshot> | null = null,
+): TrayProviderEntry[] {
+  if (view === null) {
+    return [];
+  }
+
+  const configured = config?.providers ?? [];
+  const configIndexOf = (providerId: string) => {
+    const index = configured.findIndex((provider) => provider.id === providerId);
+    return index === -1 ? undefined : index;
+  };
+  // Unknown ids sort after every configured Provider.
+  const orderOf = (providerId: string) => configIndexOf(providerId) ?? Number.MAX_SAFE_INTEGER;
+  const rows = view.snapshot?.providers ?? [];
+  const rowIds = new Set(rows.map((row) => row.id));
+
+  const placeholders: Array<{ instanceId: string; index: number; failed: boolean }> = [];
+  for (const instance of view.instances) {
+    if (rowIds.has(instance.instanceId)) {
+      continue;
+    }
+    const settings = configured[configIndexOf(instance.instanceId) ?? -1];
+    if (settings?.enabled === false || settings?.showInTray === false) {
+      continue;
+    }
+    const failed = instance.outcome !== undefined && ERROR_OUTCOMES.includes(instance.outcome);
+    if (instance.phase === "idle" && !failed) {
+      continue;
+    }
+    placeholders.push({ instanceId: instance.instanceId, index: orderOf(instance.instanceId), failed });
+  }
+  placeholders.sort((left, right) => left.index - right.index);
+
+  const entries: TrayProviderEntry[] = [];
+  const push = (row: ProviderSnapshot, pending: boolean) => {
+    entries.push({
+      provider: shareIdentity(previous, row),
+      phase: instanceById(view, row.id)?.phase ?? "idle",
+      pending,
+    });
+  };
+  let nextPlaceholder = 0;
+  const flushPlaceholdersBefore = (index: number) => {
+    while (nextPlaceholder < placeholders.length && placeholders[nextPlaceholder].index < index) {
+      const { instanceId, failed } = placeholders[nextPlaceholder];
+      nextPlaceholder += 1;
+      const name = configured[configIndexOf(instanceId) ?? -1]?.name ?? instanceId;
+      push(shareIdentity(previous, placeholderFor(instanceId, name, failed)), true);
+    }
+  };
+
+  for (const row of rows) {
+    if (configured[configIndexOf(row.id) ?? -1]?.showInTray === false) {
+      continue;
+    }
+    flushPlaceholdersBefore(orderOf(row.id));
+    push(row, row.windows.length === 0);
+  }
+  flushPlaceholdersBefore(Infinity);
+
+  return entries;
 }

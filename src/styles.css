@@ -2427,3 +2427,40 @@ button:disabled {
   padding: 0;
   min-width: 0;
 }
+
+/* tray-progressive */
+/* Progressive refresh (RefreshViewV1) in the tray popup: the per-Provider
+   refresh hint and the local placeholder drawn while an instance has no
+   accepted row yet. Nothing here adds card height, so a hint appearing or
+   leaving never moves the layout. */
+
+/* Stable wrapper inside the scroll container. It is sized by its children
+   (the scroll container is not), so the automatic popup height measures and
+   observes this element instead of re-running on every data change. */
+.tray-popup__content-inner {
+  display: grid;
+  gap: 12px;
+}
+
+/* Small "Queued"/"Refreshing" hint between the capture button and the status
+   badge. It shares the badge metrics so the Provider header keeps its height. */
+.tray-popup__refresh-hint {
+  color: var(--qb-text-subtle);
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+/* "—" instead of quota values while a first fetch is in flight or failed
+   without cache: never 0%, never a full bar. */
+.tray-popup__window p.tray-popup__placeholder {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Percent values keep a stable width while their digits change. */
+.tray-popup__window-title span {
+  font-variant-numeric: tabular-nums;
+}
