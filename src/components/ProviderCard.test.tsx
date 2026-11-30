@@ -283,3 +283,112 @@ test('provider_card_renders_stale_state_with_cached_data', () => {
   expect(screen.getByText(/Connection timed out/)).toBeInTheDocument();
   expect(screen.getByText('72% remaining')).toBeInTheDocument();
 });
+
+test('provider_card_keeps_cached_values_and_only_hints_the_phase_while_running', () => {
+  renderWithEnglish(<ProviderCard provider={provider} phase="running" onRefresh={() => undefined} />);
+
+  const card = screen.getByTestId('provider-card-codex-mock');
+  expect(card).toHaveAttribute('aria-busy', 'true');
+  // Cached numbers stay visible; the refresh button is the only hint.
+  expect(screen.getByText('72% remaining')).toBeInTheDocument();
+  const refresh = screen.getByTestId('provider-refresh-codex-mock');
+  expect(refresh).toHaveTextContent('Refreshing');
+  expect(refresh).toHaveAttribute('aria-busy', 'true');
+  expect(refresh).toHaveAttribute('title', 'Refreshing');
+  // Still enabled: a click joins the in-flight run instead of being blocked.
+  expect(refresh).toBeEnabled();
+  expect(screen.queryByText('Cached data')).not.toBeInTheDocument();
+});
+
+test('provider_card_shows_queued_while_the_instance_is_queued', () => {
+  renderWithEnglish(<ProviderCard provider={provider} phase="queued" onRefresh={() => undefined} />);
+
+  expect(screen.getByTestId('provider-refresh-codex-mock')).toHaveTextContent('Queued');
+  expect(screen.getByTestId('provider-card-codex-mock')).toHaveAttribute('aria-busy', 'true');
+});
+
+test('provider_card_passes_the_provider_id_with_the_refresh_click', () => {
+  const onRefresh = vi.fn();
+
+  renderWithEnglish(<ProviderCard provider={provider} onRefresh={onRefresh} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+
+  expect(onRefresh).toHaveBeenCalledWith('codex-mock');
+  expect(screen.getByTestId('provider-refresh-codex-mock')).not.toHaveAttribute('aria-busy');
+});
+
+test('provider_card_renders_a_placeholder_without_numbers_while_cold', () => {
+  const placeholder: ProviderSnapshot = {
+    id: 'cold',
+    name: 'Cold Start',
+    status: 'unknown',
+    source: 'remote',
+    updatedAt: null,
+    windows: [],
+    error: null,
+    diagnostics: null,
+    metadata: null
+  };
+
+  renderWithEnglish(<ProviderCard provider={placeholder} placeholder phase="running" onRefresh={() => undefined} />);
+
+  const row = screen.getByTestId('quota-row-cold-pending');
+  expect(row).toHaveAttribute('data-phase', 'running');
+  expect(row).toHaveTextContent('—');
+  expect(row).toHaveTextContent('Refreshing');
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  expect(screen.queryByText(/0%/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/100%/)).not.toBeInTheDocument();
+  expect(screen.queryByText('No quota windows reported yet.')).not.toBeInTheDocument();
+  expect(screen.getByTestId('provider-card-cold')).toHaveAttribute('aria-busy', 'true');
+  expect(screen.getByTestId('provider-refresh-cold')).toHaveTextContent('Refreshing');
+});
+
+test('provider_card_renders_an_error_not_a_spinner_when_a_cold_instance_failed', () => {
+  const failed: ProviderSnapshot = {
+    id: 'cold',
+    name: 'Cold Start',
+    status: 'error',
+    source: 'remote',
+    updatedAt: null,
+    windows: [],
+    error: null,
+    diagnostics: null,
+    metadata: null
+  };
+
+  renderWithEnglish(<ProviderCard provider={failed} placeholder onRefresh={() => undefined} />);
+
+  expect(screen.getByText('status error')).toBeInTheDocument();
+  expect(screen.getByText('Cold Start refresh failed')).toBeInTheDocument();
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  expect(screen.getByTestId('provider-card-cold')).not.toHaveAttribute('aria-busy');
+  expect(screen.getByTestId('provider-refresh-cold')).toHaveTextContent('Refresh');
+});
+
+test('provider_card_is_memoized_on_its_props', () => {
+  // Render probe: the card reads `provider.name` on every render.
+  let renders = 0;
+  const probe: ProviderSnapshot = {
+    ...provider,
+    get name() {
+      renders += 1;
+      return 'Codex Mock';
+    }
+  };
+  const stable = () => undefined;
+  const { rerender } = renderWithEnglish(<ProviderCard provider={probe} phase="running" onRefresh={stable} />);
+  const initialRenders = renders;
+  expect(initialRenders).toBeGreaterThan(0);
+
+  // Identical props (same row object, same primitives, same callback): a
+  // parent re-render must not render the card again.
+  rerender(<ProviderCard provider={probe} phase="running" onRefresh={stable} />);
+  expect(renders).toBe(initialRenders);
+  expect(screen.getByTestId('provider-refresh-codex-mock')).toHaveTextContent('Refreshing');
+
+  // A phase change is a real change for this card.
+  rerender(<ProviderCard provider={probe} phase="idle" onRefresh={stable} />);
+  expect(renders).toBeGreaterThan(initialRenders);
+  expect(screen.getByTestId('provider-refresh-codex-mock')).toHaveTextContent('Refresh');
+});

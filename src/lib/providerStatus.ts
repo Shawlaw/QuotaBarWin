@@ -1,4 +1,4 @@
-import type { ProviderSnapshot, QuotaWindow } from "../types";
+import type { ProviderSnapshot, QuotaWindow, RefreshInstance } from "../types";
 import { en, type I18nCatalog } from "../i18n/catalog";
 
 export type DisplayMode = "remaining" | "used";
@@ -77,6 +77,17 @@ export function windowStatus(
   }
 
   return window.remainingPercent <= lowQuotaWarningThreshold ? "warning" : "ok";
+}
+
+/**
+ * Status of an instance that holds no accepted row (cold start, or rows
+ * dropped by a credential change). A failure is an error; anything else is
+ * unknown, never a fabricated "ok" with zero usage.
+ */
+export function providerStatusForInstance(instance: RefreshInstance): ProviderSnapshot["status"] {
+  return instance.outcome === "failed" || instance.outcome === "internal-error"
+    ? "error"
+    : "unknown";
 }
 
 export function remainingAmountForWindow(window: QuotaWindow): number | null {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Header } from "./components/Header";
 import { GlobalStatusStrip } from "./components/GlobalStatusStrip";
 import { HistoryPanel } from "./components/HistoryPanel";
@@ -13,7 +13,6 @@ import {
   dismissManagedSecretsEncryptionPrompt,
   enableManagedSecretsEncryption,
   getApplicationUpdateNavigationRequest,
-  getCachedSnapshot,
   getAppUpdateStatus,
   getAppVersion,
   getIsDevBuild,
@@ -26,13 +25,11 @@ import {
   listenForAppUpdateStatus,
   listenForApplicationUpdateRequests,
   listenForMainWindowCloseRequests,
-  listenForSnapshotUpdates,
   listenForSingleInstance,
+  listenForSnapshotUpdates,
   openConfigFolder,
   openProjectGithub,
   openRemoteProviderGuide,
-  refreshProvider,
-  refreshSnapshot,
   resetConfig,
   saveConfig,
   setPortableMode
@@ -44,7 +41,16 @@ import {
   runConfigMutation,
   type MutationResult,
 } from "./lib/configMutation";
-import { projectSnapshotForConfig } from "./lib/snapshotProjection";
+import {
+  isUsableProvider,
+  mergeTestedProviderSnapshot,
+  projectOverviewRows,
+  projectSnapshotForConfig,
+  retainUnchangedProviders,
+  testedProviderIsCurrent,
+} from "./lib/snapshotProjection";
+import { instancePhase, isRefreshActive } from "./lib/refreshView";
+import { refreshViewStore, useRefreshView, useRefreshViewState } from "./lib/refreshViewStore";
 import type {
   AppConfig,
   AppSnapshot,
@@ -54,29 +60,14 @@ import type {
   ProviderSnapshot,
   ProviderSetupTestResult,
   QuotaEvent,
-  RemoteProviderConfig
+  RefreshInstance,
+  RefreshRequestScope
 } from "./types";
 import type { AppUpdateInfo, AppUpdateStatusEvent } from "./lib/api";
 
-function fallbackSnapshot(error: unknown): AppSnapshot {
-  return {
-    schemaVersion: 1,
-    refreshedAt: new Date().toISOString(),
-    providers: [
-      {
-        id: "mock-error",
-        name: "Codex Mock",
-        status: "error",
-        source: "mock",
-        updatedAt: new Date().toISOString(),
-        error: error instanceof Error ? error.message : "Unable to refresh snapshot",
-        diagnostics: null,
-        metadata: null,
-        windows: []
-      }
-    ]
-  };
-}
+const NO_INSTANCES: readonly RefreshInstance[] = [];
+/** How long a rejected refresh request stays visible in the notice banner. */
+const REFRESH_ERROR_NOTICE_MS = 6000;
 
 function isTrayView(): boolean {
   return new URLSearchParams(window.location.search).get("view") === "tray";
@@ -93,96 +84,21 @@ function isSameAvailableAppUpdate(
   );
 }
 
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Overview projection used by the provider setup flow: the "Save and test"
+ * result is client-only preview data layered over the backend snapshot, then
+ * projected through the committed config.
+ */
 export function mergeProviderSetupSnapshot(
   snapshot: AppSnapshot | null,
   config: AppConfig,
   testedProvider: ProviderSnapshot | null | undefined
 ): AppSnapshot | null {
-  if (!testedProvider) {
-    return projectSnapshotForConfig(snapshot, config);
-  }
-
-  const refreshedAt =
-    testedProvider.updatedAt ?? snapshot?.refreshedAt ?? new Date().toISOString();
-  const base: AppSnapshot = snapshot ?? {
-    schemaVersion: 1,
-    refreshedAt,
-    providers: []
-  };
-  const withTestedProvider: AppSnapshot = {
-    ...base,
-    refreshedAt,
-    providers: [
-      ...base.providers.filter((provider) => provider.id !== testedProvider.id),
-      testedProvider
-    ]
-  };
-  return projectSnapshotForConfig(withTestedProvider, config);
-}
-
-function stableRecordEntries(record: Record<string, string> | undefined): [string, string][] {
-  return Object.entries(record ?? {}).sort(([left], [right]) => left.localeCompare(right));
-}
-
-function providerRefreshSignature(provider: RemoteProviderConfig) {
-  return {
-    id: provider.id,
-    enabled: provider.enabled,
-    manifestUrl: provider.manifestUrl,
-    sourceUrl: provider.sourceUrl,
-    providerDir: provider.providerDir ?? null,
-    runtime: provider.runtime,
-    resolvedRuntime: provider.resolvedRuntime ?? null,
-    proxyUrl: provider.proxyUrl ?? null,
-    timeoutSeconds: provider.timeoutSeconds,
-    trustedChecksum: provider.trustedChecksum ?? null,
-    envVars: stableRecordEntries(provider.envVars)
-  };
-}
-
-type DataRefreshTarget = "all" | string[];
-
-function configRefreshTargets(
-  previousConfig: AppConfig | null,
-  nextConfig: AppConfig
-): DataRefreshTarget | null {
-  if (!previousConfig) {
-    return "all";
-  }
-
-  if (JSON.stringify(previousConfig.networkProxy ?? null) !== JSON.stringify(nextConfig.networkProxy ?? null)) {
-    return "all";
-  }
-
-  const previousProviders = new Map(previousConfig.providers.map((provider) => [provider.id, provider]));
-  const providerIds: string[] = [];
-  for (const nextProvider of nextConfig.providers) {
-    const previousProvider = previousProviders.get(nextProvider.id);
-    if (!previousProvider) {
-      if (nextProvider.enabled) {
-        providerIds.push(nextProvider.id);
-      }
-      continue;
-    }
-
-    if (!previousProvider.enabled && nextProvider.enabled) {
-      providerIds.push(nextProvider.id);
-      continue;
-    }
-
-    if (!nextProvider.enabled) {
-      continue;
-    }
-
-    if (
-      JSON.stringify(providerRefreshSignature(previousProvider)) !==
-      JSON.stringify(providerRefreshSignature(nextProvider))
-    ) {
-      providerIds.push(nextProvider.id);
-    }
-  }
-
-  return providerIds.length > 0 ? providerIds : null;
+  return projectSnapshotForConfig(mergeTestedProviderSnapshot(snapshot, testedProvider), config);
 }
 
 export function App() {
@@ -239,11 +155,18 @@ type MainAppProps = {
 
 function MainApp({ onLanguageChange, onThemeChange }: MainAppProps) {
   const { t } = useI18n();
-  const refreshInFlight = useRef(false);
-  const queuedGlobalRefresh = useRef(false);
+  // Single authoritative source (docs/refresh-pipeline.md §8): the shared
+  // store owns the `refresh-view-updated` listener and the revision-aware
+  // reducer. Nothing below replaces the snapshot directly; legacy commands and
+  // events only trigger an authoritative re-read.
+  const view = useRefreshView();
+  const { status: refreshStatus, lastError: refreshLastError } = useRefreshViewState();
+  const snapshot = view?.snapshot ?? null;
   const persistedConfigRef = useRef<AppConfig | null>(null);
+  // The committed (non-draft) config drives the overview projection, so a
+  // settings draft never reshapes the cached rows behind the settings page.
+  const [committedConfig, setCommittedConfig] = useState<AppConfig | null>(null);
   const mutationGuardRef = useRef(createMutationGuard());
-  const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [configReloadRequired, setConfigReloadRequired] = useState(false);
   // Synchronous mirror of `configReloadRequired`: the mutation wrapper must
@@ -258,12 +181,15 @@ function MainApp({ onLanguageChange, onThemeChange }: MainAppProps) {
   const [configStorageInfo, setConfigStorageInfo] = useState<ConfigStorageInfo | null>(null);
   const [appVersion, setAppVersion] = useState<string>("unknown");
   const [singleInstanceNotice, setSingleInstanceNotice] = useState<string | null>(null);
+  // A rejected `request_refresh` (for example an unknown provider id) is
+  // shown in the transient banner; the data on screen is never replaced.
+  const [refreshErrorNotice, setRefreshErrorNotice] = useState<string | null>(null);
+  // Client-only "Save and test" preview row; see `testedProviderIsCurrent`.
+  const [testedProvider, setTestedProvider] = useState<ProviderSnapshot | null>(null);
   // Bumped whenever the persisted config changes outside the settings draft
   // (reset, secret migration) so SettingsPanel rebases its dirty baseline.
   const [persistedConfigEpoch, setPersistedConfigEpoch] = useState(0);
   const [isDevBuild, setIsDevBuild] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-  const [refreshingProviderIds, setRefreshingProviderIds] = useState<Record<string, boolean>>({});
   const [isSaving, setIsSaving] = useState(false);
   const [isConfigStorageBusy, setIsConfigStorageBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -297,6 +223,10 @@ function MainApp({ onLanguageChange, onThemeChange }: MainAppProps) {
   const overviewScrollTopRef = useRef(0);
   const settingsScrollTopRef = useRef(0);
   const historyScrollTopRef = useRef(0);
+  /** Coalesces refresh clicks while the same request is still in flight. */
+  const pendingRefreshRequests = useRef(new Set<string>());
+  /** session/context that already received its one cold-start request. */
+  const coldStartRequestFor = useRef<string | null>(null);
   const isShowingSettings = settingsOpen && config !== null;
   const isShowingEvents = eventsViewOpen && !isShowingSettings;
 
@@ -326,23 +256,116 @@ function MainApp({ onLanguageChange, onThemeChange }: MainAppProps) {
     }
   }, []);
 
-  useEffect(() => {
-    // New events are recorded whenever a snapshot lands (including updates
-    // pushed by the background scheduler), so the history follows snapshots.
-    void loadQuotaEvents();
-  }, [loadQuotaEvents, eventsRefreshToken, snapshot]);
+  const refreshedAt = snapshot?.refreshedAt ?? null;
 
-  const syncCachedSnapshot = useCallback(async () => {
-    try {
-      const cached = await getCachedSnapshot();
-      if (cached) {
-        setSnapshot(cached);
-      }
-      return cached;
-    } catch {
-      return null;
+  useEffect(() => {
+    // Events are recorded when a group is accepted and `refreshedAt` moves
+    // when a ticket's targets are all terminal, so the history follows round
+    // boundaries while the events page is on screen. Opening the page (or its
+    // own refresh button) always re-reads; the overview never polls history.
+    if (!isShowingEvents) {
+      return;
     }
+    void loadQuotaEvents();
+  }, [isShowingEvents, loadQuotaEvents, eventsRefreshToken, refreshedAt]);
+
+  /**
+   * Overview rows in config order with structural sharing: a row whose content
+   * did not change keeps its object across envelopes, so its memoized card
+   * does not re-render when another instance commits.
+   */
+  const overviewRowsRef = useRef<ProviderSnapshot[]>([]);
+  const overview = useMemo(() => {
+    const tested =
+      testedProvider && testedProviderIsCurrent(testedProvider, view) ? testedProvider : null;
+    const next = projectOverviewRows(
+      snapshot,
+      committedConfig,
+      view?.instances ?? NO_INSTANCES,
+      tested
+    );
+    const rows = retainUnchangedProviders(overviewRowsRef.current, next);
+    overviewRowsRef.current = rows;
+    const liveIds = new Set(snapshot?.providers.map((provider) => provider.id));
+    if (tested) {
+      liveIds.add(tested.id);
+    }
+    const placeholders = new Set<string>();
+    for (const row of rows) {
+      if (!liveIds.has(row.id)) {
+        placeholders.add(row.id);
+      }
+    }
+    return { rows, placeholders };
+  }, [snapshot, committedConfig, view, testedProvider]);
+  const providers = overview.rows;
+
+  useEffect(() => {
+    if (testedProvider && !testedProviderIsCurrent(testedProvider, view)) {
+      setTestedProvider(null);
+    }
+  }, [testedProvider, view]);
+
+  const showRefreshError = useCallback((error: unknown) => {
+    setRefreshErrorNotice(describeError(error));
   }, []);
+
+  /** Registers one ticket; never awaits a round and never gates rendering. */
+  const sendRefreshRequest = useCallback(
+    (scope: RefreshRequestScope, key: string) => {
+      if (pendingRefreshRequests.current.has(key)) {
+        return;
+      }
+      pendingRefreshRequests.current.add(key);
+      refreshViewStore
+        .requestRefresh(scope)
+        .catch(showRefreshError)
+        .finally(() => {
+          pendingRefreshRequests.current.delete(key);
+        });
+    },
+    [showRefreshError]
+  );
+
+  // The global button joins an active full round on the backend instead of
+  // starting a second run; clicks are coalesced while the request is pending.
+  const requestAllRefresh = useCallback(
+    () => sendRefreshRequest({ scope: "all" }, "all"),
+    [sendRefreshRequest]
+  );
+
+  // Stable for every card: the provider id travels with the click, so the
+  // memoized cards never receive a fresh callback.
+  const requestProviderRefresh = useCallback(
+    (providerId: string) => sendRefreshRequest({ scope: "provider", providerId }, `provider:${providerId}`),
+    [sendRefreshRequest]
+  );
+
+  useEffect(() => {
+    if (!refreshErrorNotice) {
+      return;
+    }
+    const timer = window.setTimeout(() => setRefreshErrorNotice(null), REFRESH_ERROR_NOTICE_MS);
+    return () => window.clearTimeout(timer);
+  }, [refreshErrorNotice]);
+
+  useEffect(() => {
+    // Cold start without any accepted data: the backend scheduler owns the
+    // refresh, this only makes sure one ticket exists for the current
+    // session/context (it joins an active round instead of duplicating it).
+    if (!view || !committedConfig || view.snapshot !== null || isRefreshActive(view)) {
+      return;
+    }
+    if (!committedConfig.providers.some(isUsableProvider)) {
+      return;
+    }
+    const identity = `${view.sessionId}|${view.contextId}`;
+    if (coldStartRequestFor.current === identity) {
+      return;
+    }
+    coldStartRequestFor.current = identity;
+    requestAllRefresh();
+  }, [view, committedConfig, requestAllRefresh]);
 
   const syncAppUpdateStatus = useCallback(async () => {
     const requestRevision = appUpdateStatusRevisionRef.current + 1;
@@ -377,41 +400,13 @@ function MainApp({ onLanguageChange, onThemeChange }: MainAppProps) {
     }
   }, []);
 
-  const loadSnapshot = useCallback(async () => {
-    if (refreshInFlight.current) {
-      // Coalesce refresh requests arriving while a refresh is running into a
-      // single trailing run instead of dropping them silently.
-      queuedGlobalRefresh.current = true;
-      return;
-    }
-
-    do {
-      queuedGlobalRefresh.current = false;
-      refreshInFlight.current = true;
-      setIsLoading(true);
-      try {
-        await syncCachedSnapshot();
-        setSnapshot(await refreshSnapshot());
-      } catch (error) {
-        const cached = await syncCachedSnapshot();
-        setSnapshot(cached ?? fallbackSnapshot(error));
-      } finally {
-        refreshInFlight.current = false;
-        setIsLoading(false);
-      }
-    } while (queuedGlobalRefresh.current);
-  }, [syncCachedSnapshot]);
+  function adoptPersistedConfig(next: AppConfig) {
+    persistedConfigRef.current = next;
+    setCommittedConfig(next);
+  }
 
   useEffect(() => {
     let isMounted = true;
-
-    void getCachedSnapshot()
-      .then((cached) => {
-        if (cached && isMounted) {
-          setSnapshot(cached);
-        }
-      })
-      .catch(() => undefined);
 
     async function initialize() {
       try {
@@ -425,13 +420,13 @@ function MainApp({ onLanguageChange, onThemeChange }: MainAppProps) {
           return;
         }
         onLanguageChange(loadedConfig.language);
-        persistedConfigRef.current = loadedConfig;
+        adoptPersistedConfig(loadedConfig);
         setConfig(loadedConfig);
         setConfigStorageInfo(loadedStorageInfo);
         setAppVersion(loadedVersion);
         setIsDevBuild(loadedDevBuild);
       } catch {
-        // Cache loading and native refresh events still keep the overview usable.
+        // The refresh view still keeps the overview usable without a config.
       }
     }
 
@@ -470,35 +465,30 @@ function MainApp({ onLanguageChange, onThemeChange }: MainAppProps) {
   }, [secretsPromptPending]);
 
   useEffect(() => {
-    if (!config || snapshot !== null || refreshInFlight.current) {
-      return;
-    }
-
-    void loadSnapshot();
-  }, [config, loadSnapshot, snapshot]);
-
-  useEffect(() => {
     // The background scheduler owns network refreshes even while the main
     // window is hidden. When this window becomes active again, read the
-    // native cache so the overview immediately reflects its latest result.
+    // authoritative view so the overview immediately reflects its latest
+    // accepted groups; the store ignores an older revision.
     const syncOnFocus = () => {
-      void syncCachedSnapshot();
+      void refreshViewStore.revalidate();
       void syncAppUpdateStatus();
     };
     window.addEventListener("focus", syncOnFocus);
     return () => window.removeEventListener("focus", syncOnFocus);
-  }, [syncAppUpdateStatus, syncCachedSnapshot]);
+  }, [syncAppUpdateStatus]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
-    void listenForRefreshRequests(() => void loadSnapshot()).then((cleanup) => {
+    // "Open main window" from the tray: register a full refresh ticket. It
+    // joins an active round on the backend and never blocks the display.
+    void listenForRefreshRequests(() => requestAllRefresh()).then((cleanup) => {
       unlisten = cleanup;
     });
 
     return () => {
       unlisten?.();
     };
-  }, [loadSnapshot]);
+  }, [requestAllRefresh]);
 
   useEffect(() => {
     let isMounted = true;
@@ -535,7 +525,9 @@ function MainApp({ onLanguageChange, onThemeChange }: MainAppProps) {
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
-    void listenForSnapshotUpdates((updatedSnapshot) => setSnapshot(updatedSnapshot)).then((cleanup) => {
+    // Legacy completion signal (background scheduler, Local API): its payload
+    // is never set directly; one authoritative read picks up the new revision.
+    void listenForSnapshotUpdates(() => void refreshViewStore.onLegacySignal()).then((cleanup) => {
       unlisten = cleanup;
     });
 
@@ -600,82 +592,25 @@ function MainApp({ onLanguageChange, onThemeChange }: MainAppProps) {
     };
   }, []);
 
-  const dataRefreshActive = useRef(false);
-  const dataRefreshPending = useRef<"all" | Set<string> | null>(null);
-
-  async function runDataRefresh(target: "all" | Set<string>) {
-    dataRefreshActive.current = true;
-    try {
-      if (target === "all") {
-        await loadSnapshot();
-      } else {
-        for (const providerId of target) {
-          setRefreshingProviderIds((current) => ({ ...current, [providerId]: true }));
-          try {
-            setSnapshot(await refreshProvider(providerId));
-          } catch (error) {
-            const cached = await getCachedSnapshot();
-            setSnapshot(cached ?? fallbackSnapshot(error));
-          } finally {
-            setRefreshingProviderIds((current) => {
-              const next = { ...current };
-              delete next[providerId];
-              return next;
-            });
-          }
-        }
-      }
-    } finally {
-      dataRefreshActive.current = false;
-      const pending = dataRefreshPending.current;
-      dataRefreshPending.current = null;
-      if (pending) {
-        void runDataRefresh(pending);
-      }
-    }
-  }
-
-  // Fire-and-forget refresh after a config save. Requests arriving while a
-  // save-triggered refresh is running are merged into at most one queued run.
-  function queueDataRefresh(target: DataRefreshTarget) {
-    if (dataRefreshActive.current) {
-      const pending = dataRefreshPending.current;
-      if (pending === "all" || target === "all") {
-        dataRefreshPending.current = "all";
-      } else {
-        dataRefreshPending.current = new Set([...(pending ?? []), ...target]);
-      }
-      return;
-    }
-
-    void runDataRefresh(target === "all" ? "all" : new Set(target));
-  }
-
   function synchronizePersistedConfig(
     updatedConfig: AppConfig,
     testResult?: ProviderSetupTestResult
   ) {
-    const refreshTarget = configRefreshTargets(persistedConfigRef.current, updatedConfig);
-    persistedConfigRef.current = updatedConfig;
+    adoptPersistedConfig(updatedConfig);
     setConfig(updatedConfig);
     setPersistedConfigEpoch((epoch) => epoch + 1);
-    setSnapshot((current) =>
-      mergeProviderSetupSnapshot(current, updatedConfig, testResult?.provider)
-    );
-    if (refreshTarget) {
-      queueDataRefresh(refreshTarget);
-    }
+    // The "Save and test" row is the only client-only data left here.
+    setTestedProvider(testResult?.provider ?? null);
+    // The backend publishes a new view on config change and its scheduler
+    // requests the refresh; the UI only re-reads the authoritative view.
+    void refreshViewStore.revalidate();
   }
 
   function commitConfigState(next: AppConfig) {
-    const previous = persistedConfigRef.current;
-    const refreshTarget = previous ? configRefreshTargets(previous, next) : null;
-    persistedConfigRef.current = next;
+    adoptPersistedConfig(next);
     setConfig(next);
-    setSnapshot((current) => projectSnapshotForConfig(current, next));
-    if (refreshTarget) {
-      queueDataRefresh(refreshTarget);
-    }
+    setTestedProvider(null);
+    void refreshViewStore.revalidate();
   }
 
   async function reloadConfigFromDisk(): Promise<AppConfig> {
@@ -769,9 +704,11 @@ function MainApp({ onLanguageChange, onThemeChange }: MainAppProps) {
       const storageInfo = await setPortableMode(enabled);
       setConfigStorageInfo(storageInfo);
       const updatedConfig = await getConfig();
-      persistedConfigRef.current = updatedConfig;
+      adoptPersistedConfig(updatedConfig);
       setConfig(updatedConfig);
-      await loadSnapshot();
+      // Portable mode switches the config context: only an authoritative
+      // read may adopt the other context's view.
+      await refreshViewStore.revalidate();
     } finally {
       setIsConfigStorageBusy(false);
     }
@@ -781,39 +718,27 @@ function MainApp({ onLanguageChange, onThemeChange }: MainAppProps) {
     setIsConfigStorageBusy(true);
     try {
       const defaultConfig = await resetConfig();
-      persistedConfigRef.current = defaultConfig;
+      adoptPersistedConfig(defaultConfig);
       setConfig(defaultConfig);
       setPersistedConfigEpoch((epoch) => epoch + 1);
       setConfigStorageInfo(await getConfigStorageInfo());
-      await loadSnapshot();
+      await refreshViewStore.revalidate();
     } finally {
       setIsConfigStorageBusy(false);
     }
   }
 
-  async function refreshSingleProvider(providerId: string) {
-    if (refreshingProviderIds[providerId]) {
-      return;
-    }
-
-    setRefreshingProviderIds((current) => ({ ...current, [providerId]: true }));
-    try {
-      setSnapshot(await refreshProvider(providerId));
-    } catch (error) {
-      const cached = await getCachedSnapshot();
-      setSnapshot(cached ?? fallbackSnapshot(error));
-    } finally {
-      setRefreshingProviderIds((current) => {
-        const next = { ...current };
-        delete next[providerId];
-        return next;
-      });
-    }
-  }
-
-  const hasSnapshot = snapshot !== null;
-  const providers = snapshot?.providers ?? [];
   const hasInstalledProviders = (config?.providers.length ?? 0) > 0;
+  const isRefreshing = view !== null && isRefreshActive(view);
+  const hasUsableProviders =
+    config !== null &&
+    config.providers.some(
+      (provider) => provider.enabled && provider.setupState !== "pending" && provider.setupState !== "unverified"
+    );
+  // Configured providers exist but no group was accepted yet and no instance
+  // is even queued: the backend's initial round is still on its way.
+  const awaitingFirstData =
+    view !== null && snapshot === null && providers.length === 0 && hasUsableProviders;
 
   function rememberActiveScrollPosition() {
     if (settingsOpenRef.current) {
@@ -879,7 +804,7 @@ function MainApp({ onLanguageChange, onThemeChange }: MainAppProps) {
 
   async function reloadConfigAfterSecretEncryptionChange() {
     const updated = await getConfig();
-    persistedConfigRef.current = updated;
+    adoptPersistedConfig(updated);
     setConfig(updated);
   }
 
@@ -904,15 +829,25 @@ function MainApp({ onLanguageChange, onThemeChange }: MainAppProps) {
           {singleInstanceNotice}
         </div>
       ) : null}
+      {refreshErrorNotice ? (
+        <div
+          className="single-instance-notice single-instance-notice--error"
+          role="alert"
+          data-testid="refresh-error-notice"
+        >
+          {t.providerCard.refreshFailedPrefix}
+          {refreshErrorNotice}
+        </div>
+      ) : null}
       <Header
         activeView={isShowingEvents ? "events" : settingsOpen ? "settings" : "overview"}
         appVersion={appVersion}
-        isLoading={isLoading}
+        isRefreshing={isRefreshing}
         onOpenOverview={() => {
-          // Returning to the overview should be instant and must not depend on
-          // a new network refresh. The native command returns its in-memory
-          // snapshot cache before falling back to the on-disk cache.
-          void syncCachedSnapshot();
+          // Returning to the overview is instant: the store already holds the
+          // latest view, and one authoritative read catches up anything missed
+          // while another page was shown (an older revision is ignored).
+          void refreshViewStore.revalidate();
           setEventsViewOpen(false);
           pendingViewAfterSettingsClose.current = null;
           if (settingsOpen) {
@@ -928,7 +863,7 @@ function MainApp({ onLanguageChange, onThemeChange }: MainAppProps) {
             openSettings("main");
           }
         }}
-        onRefresh={loadSnapshot}
+        onRefresh={requestAllRefresh}
         onOpenGithub={() => void openProjectGithub()}
       />
       <AppUpdateNotice
@@ -1018,22 +953,38 @@ function MainApp({ onLanguageChange, onThemeChange }: MainAppProps) {
           }}
         >
           <section className="overview-page" aria-label={t.app.overviewLabel} data-testid="overview-page">
-            {hasSnapshot ? (
-              <GlobalStatusStrip
-                providers={providers}
-                refreshedAt={snapshot.refreshedAt}
-                refreshIntervalSeconds={config?.refreshIntervalSeconds}
-                lowQuotaWarningThreshold={config?.lowQuotaWarningThreshold}
-              />
-            ) : (
+            {awaitingFirstData ? (
               <section className="global-status" data-testid="global-status-strip">
                 {t.settings.loading}
               </section>
+            ) : view === null ? (
+              refreshStatus === "degraded" ? (
+                // No view was ever read and the subscription is degraded: say
+                // so instead of showing "Loading" forever.
+                <section
+                  className="global-status global-status--error"
+                  data-testid="global-status-strip"
+                  data-degraded="true"
+                >
+                  {t.providerCard.refreshFailedPrefix}
+                  {refreshLastError}
+                </section>
+              ) : (
+                <section className="global-status" data-testid="global-status-strip">
+                  {t.settings.loading}
+                </section>
+              )
+            ) : (
+              <GlobalStatusStrip
+                providers={providers}
+                refreshedAt={snapshot?.refreshedAt}
+                refreshIntervalSeconds={config?.refreshIntervalSeconds}
+                lowQuotaWarningThreshold={config?.lowQuotaWarningThreshold}
+                degraded={refreshStatus === "degraded"}
+              />
             )}
             <section className="provider-list" aria-label={t.app.providersLabel}>
-              {config && !config.providers.some((provider) =>
-                provider.enabled && provider.setupState !== "pending" && provider.setupState !== "unverified"
-              ) ? (
+              {config && !hasUsableProviders ? (
                 <section className="settings-empty provider-setup-empty" data-testid="provider-setup-empty-state">
                   <h2>
                     {hasInstalledProviders
@@ -1071,8 +1022,9 @@ function MainApp({ onLanguageChange, onThemeChange }: MainAppProps) {
                   provider={provider}
                   displayMode={config?.displayMode ?? "remaining"}
                   lowQuotaWarningThreshold={config?.lowQuotaWarningThreshold}
-                  isRefreshing={refreshingProviderIds[provider.id] ?? false}
-                  onRefresh={() => void refreshSingleProvider(provider.id)}
+                  phase={view ? instancePhase(view, provider.id) : "idle"}
+                  placeholder={overview.placeholders.has(provider.id)}
+                  onRefresh={requestProviderRefresh}
                 />
               ))}
             </section>
