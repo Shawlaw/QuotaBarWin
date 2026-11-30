@@ -204,6 +204,18 @@ pub(crate) fn run_provider_with_retry(
         if !should_retry_provider_result(&result) {
             break;
         }
+        // Application shutdown: the result would be discarded anyway, so no
+        // further child processes are spawned once the app is exiting.
+        if shutdown_requested() {
+            if let Some(log) = log {
+                let _ = log.write(
+                    LogLevel::Info,
+                    "quota",
+                    &format!("provider refresh retry skipped id={provider_id} reason=shutdown"),
+                );
+            }
+            break;
+        }
         if let Some(log) = log {
             let _ = log.write(
                 LogLevel::Warn,
@@ -226,6 +238,15 @@ pub(crate) fn run_provider_with_retry(
         );
     }
     result
+}
+
+/// Set by the refresh runtime when the application is shutting down; stops
+/// retry/confirmation runs from spawning further child processes.
+pub(crate) static SHUTDOWN_REQUESTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn shutdown_requested() -> bool {
+    SHUTDOWN_REQUESTED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -305,6 +326,11 @@ pub(crate) fn stabilize_provider_results(
                 candidates.len()
             ),
         );
+    }
+    if shutdown_requested() {
+        // The unconfirmed result is discarded by the coordinator after
+        // shutdown; do not spawn the confirmation run.
+        return initial_results;
     }
 
     let confirmation_results = run_provider_with_retry(

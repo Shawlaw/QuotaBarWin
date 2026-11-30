@@ -1164,8 +1164,23 @@ impl RefreshCoordinator {
             }
             (key, flight)
         };
-        // 2. Commit critical section (no state lock held).
-        let summary = self.commit_flight(&key, &flight, result);
+        // 2. Commit critical section, kept through the round bookkeeping and
+        //    the publish so every published view is self-consistent: two
+        //    workers finishing at the same time otherwise let the store show
+        //    both accepted while `rounds[]` still counted one. Lock order is
+        //    commit lock → state lock here; nothing takes the commit lock
+        //    while holding the state lock.
+        let locks = {
+            let state = self.lock_state();
+            let ctx = state.contexts.get(&key).expect("context exists");
+            ContextLocks {
+                store: Arc::clone(&ctx.store),
+                commit_lock: Arc::clone(&ctx.commit_lock),
+                config_path: ctx.config_path.clone(),
+            }
+        };
+        let commit_guard = locks.lock_commit();
+        let summary = self.commit_flight(&key, &locks, &flight, result);
         // 3. Round bookkeeping under the state lock.
         {
             let mut state = self.lock_state();
@@ -1197,27 +1212,27 @@ impl RefreshCoordinator {
             }
             actions.push(Action::Publish(view));
         }
-        self.run_actions(actions);
+        // Ownership transitions stay outside the commit lock; the ordered
+        // persistence and the publish of this completion run inside it so
+        // views leave in revision order.
+        let (ordered, deferred): (Vec<Action>, Vec<Action>) = actions
+            .into_iter()
+            .partition(|action| matches!(action, Action::UrgentFlush(..) | Action::Publish(..)));
+        self.run_actions(ordered);
+        drop(commit_guard);
+        self.run_actions(deferred);
     }
 
     /// Chain B: commit lock → config read lock → store lock, then writer and
-    /// recorder in commit order. Never holds the state lock.
+    /// recorder in commit order. Never holds the state lock. The caller holds
+    /// the commit lock (`complete`).
     fn commit_flight(
         &self,
         key: &str,
+        locks: &ContextLocks,
         flight: &Flight,
         result: Result<Vec<ProviderSnapshot>, RunFailure>,
     ) -> CommitSummary {
-        let locks = {
-            let state = self.lock_state();
-            let ctx = state.contexts.get(key).expect("context exists");
-            ContextLocks {
-                store: Arc::clone(&ctx.store),
-                commit_lock: Arc::clone(&ctx.commit_lock),
-                config_path: ctx.config_path.clone(),
-            }
-        };
-        let _commit_guard = locks.lock_commit();
         let commit = FlightCommit {
             instance_id: flight.instance_id.clone(),
             generation: flight.generation,

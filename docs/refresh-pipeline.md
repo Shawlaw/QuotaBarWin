@@ -92,10 +92,11 @@ on_completion(flight, outcome)        每个 worker 结束时立即调用，不�
 链 B（提交）：commit 锁（保证 commit 顺序）
   → CONFIG_WRITE_MUTEX（短；重读磁盘配置校验）→ store 锁（sync + merge + 分配 revision）
   → 释放 CONFIG_WRITE_MUTEX / store 锁后，仍在 commit 锁内按顺序入队 writer 与事件记录
-  → 之后才重新取得状态锁做 round/ticket 记帐与通知
+  → 仍在 commit 锁内重新取得状态锁做 round/ticket 记帐并发布视图（保证每个发布的 envelope 自洽：
+     `instances[]` 与 `rounds[]` 来自同一完成序列；commit 锁 → 状态锁是唯一方向，所有权转换在锁外执行）
 ```
 
-状态锁与 commit 锁从不嵌套：提交线程在进入链 B 之前必须已释放状态锁；读写 store 时若同时需要状态锁，只能按"状态锁 → store 锁"的顺序。
+状态锁与 commit 锁只按"commit 锁 → 状态锁"一个方向嵌套；提交线程在进入链 B 之前必须已释放状态锁；读写 store 时若同时需要状态锁，只能按"状态锁 → store 锁"的顺序。
 
 既有 `provider_op_lock` 规则不变（portable → provider → config；不在 provider 锁内做网络 I/O），只在 runner 执行内部短暂获取，此时不持有 coordinator/commit/store 锁。
 

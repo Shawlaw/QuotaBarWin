@@ -265,6 +265,7 @@ pub fn credentials_changed(config_path: &Path, instance_id: &str) {
 /// Application shutdown: stop accepting work, wake waiters, drain the writer
 /// and the event recorder (bounded), release the refresh owner lock.
 pub fn shutdown() {
+    crate::provider_execution::SHUTDOWN_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed);
     let pipeline = pipeline();
     pipeline.coordinator.shutdown();
     pipeline.writer.shutdown();
