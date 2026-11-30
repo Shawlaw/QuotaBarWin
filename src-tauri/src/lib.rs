@@ -33,6 +33,7 @@ mod quota_events;
 mod redact;
 mod refresh_coordinator;
 mod refresh_durability;
+mod refresh_runtime;
 mod refresh_scheduler;
 mod refresh_seams;
 #[cfg(test)]
@@ -73,6 +74,8 @@ pub use quota::{
     get_cached_snapshot, refresh_provider, refresh_snapshot, AppSnapshot, ProviderSnapshot,
     QuotaWindow,
 };
+pub use refresh_runtime::{get_refresh_view, request_refresh, RefreshRequestPayload};
+pub use refresh_types::RefreshView;
 pub use remote_provider_commands::{
     apply_remote_update, check_remote_updates, get_installed_remote_provider_manifest,
     get_network_proxy, install_remote_provider_manifest, install_remote_provider_registry,
@@ -263,6 +266,9 @@ pub fn run() {
             tray::create_tray_popup_window(app.handle())?;
             tray::create_tray(app.handle())?;
             local_api::start(app.handle().clone());
+            // Views are published to the webviews from here on; the scheduler
+            // and every refresh entry share the one coordinator.
+            refresh_runtime::attach_app(app.handle());
             refresh_scheduler::start(app.handle().clone());
             Ok(())
         })
@@ -295,6 +301,8 @@ pub fn run() {
             refresh_snapshot,
             refresh_provider,
             get_cached_snapshot,
+            get_refresh_view,
+            request_refresh,
             quota_events::get_quota_event_history,
             quota_events::clear_quota_event_history,
             notifications::send_test_notification,
@@ -383,8 +391,13 @@ pub fn run() {
             }
             _ => {}
         })
-        .run(context)
-        .expect("error while running QuotaBarWin");
+        .build(context)
+        .expect("error while building QuotaBarWin")
+        .run(|_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                refresh_runtime::shutdown();
+            }
+        });
 }
 
 #[cfg(test)]

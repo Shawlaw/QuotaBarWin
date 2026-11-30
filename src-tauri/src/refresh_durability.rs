@@ -41,8 +41,6 @@
 //! * [`OwnershipGate::acquire`] never blocks its caller and takes the file
 //!   lock with no other lock held; its callback runs on the lock thread, so a
 //!   thread that holds the state lock must not wait for it.
-#![allow(dead_code)] // Wired into the refresh coordinator (T03) and entries (T06).
-
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs::{self, File, OpenOptions},
@@ -60,12 +58,13 @@ use fs2::FileExt;
 use crate::config::{self, AppConfig, AppLanguage, NotificationSettings};
 use crate::logger::{LogLevel, LogSink};
 use crate::proxy::ProxyConfig;
-use crate::quota::AppSnapshot;
+use crate::quota::{AppSnapshot, ProviderSnapshot};
 use crate::quota_events;
 use crate::redact::redact_sensitive;
 use crate::refresh_seams::{
     EventSink, LegacyCacheReader, OwnershipGate, SnapshotWriter, Transition,
 };
+use crate::refresh_types::TerminalOutcome;
 
 /// Legacy on-disk snapshot cache, beside the active config (unchanged path and
 /// schema, §6).
@@ -102,7 +101,8 @@ fn step_error(step: &str, error: std::io::Error) -> String {
 // Snapshot cache files
 // ---------------------------------------------------------------------------
 
-fn snapshot_cache_path_for_config_path(config_path: &Path) -> PathBuf {
+/// Path of the legacy on-disk snapshot cache beside a config file.
+pub(crate) fn snapshot_cache_path_for_config_path(config_path: &Path) -> PathBuf {
     config_path
         .parent()
         .unwrap_or_else(|| Path::new("."))
@@ -511,6 +511,7 @@ impl FileSnapshotWriter {
 
     /// Redacted reason of the last failed write of the context (`None` after
     /// the latest success).
+	#[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
     pub(crate) fn last_error(&self, context_key: &str) -> Option<String> {
         lock(&self.inner.state)
             .contexts
@@ -519,6 +520,7 @@ impl FileSnapshotWriter {
     }
 
     /// Whether a writer thread is currently alive for the context.
+	#[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
     pub(crate) fn writer_alive(&self, context_key: &str) -> bool {
         lock(&self.inner.state)
             .contexts
@@ -527,6 +529,7 @@ impl FileSnapshotWriter {
     }
 
     /// Revisions not yet persisted, oldest first (diagnostics).
+	#[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
     pub(crate) fn pending_revisions(&self, context_key: &str) -> Vec<u64> {
         lock(&self.inner.state)
             .contexts
@@ -766,13 +769,32 @@ impl FileOwnershipGate {
     }
 
     /// Whether this gate currently holds the lease of `context_key`.
+	#[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
     pub(crate) fn is_held(&self, context_key: &str) -> bool {
         lock(&self.state).held.contains_key(context_key)
     }
 
     /// Whether an acquisition of `context_key` is blocked on the file lock.
+	#[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
     pub(crate) fn is_acquiring(&self, context_key: &str) -> bool {
         lock(&self.state).pending.contains(context_key)
+    }
+
+    /// Application shutdown: cancels every pending acquisition and releases
+    /// every held lease (the OS locks go away when the handles close).
+    pub(crate) fn release_all(&self) {
+        let keys: Vec<String> = {
+            let state = lock(&self.state);
+            state
+                .pending
+                .iter()
+                .chain(state.held.keys())
+                .cloned()
+                .collect()
+        };
+        for key in keys {
+            self.release(&key);
+        }
     }
 
     /// Cancels a pending acquisition and drops the held handle of the
@@ -908,6 +930,8 @@ struct DetectionSettings {
     muted_provider_ids: HashSet<String>,
     global_proxy: Option<ProxyConfig>,
     language: AppLanguage,
+    /// Opt-in `quota_data` logging of every accepted window value.
+    log_quota_data: bool,
     log: LogSink,
 }
 
@@ -919,6 +943,7 @@ impl DetectionSettings {
             muted_provider_ids: config::muted_notification_provider_ids(config),
             global_proxy: config.network_proxy.clone(),
             language: config.language.clone(),
+            log_quota_data: config.log_quota_data,
             log: LogSink::from_config_path(config_path, config),
         }
     }
@@ -1013,6 +1038,12 @@ impl RecorderInner {
         let Some(settings) = DetectionSettings::load(&transition.config_path) else {
             return;
         };
+        // Opt-in quota data logging follows the accepted rows (the legacy
+        // refresh logged them once per batch; per-group commit logs each
+        // group exactly once, when its commit is recorded).
+        if settings.log_quota_data && transition.outcome == TerminalOutcome::Accepted {
+            log_quota_data(&settings.log, &transition.after);
+        }
         let pending = quota_events::detect_provider_events(
             &transition.before,
             &transition.after,
@@ -1187,6 +1218,7 @@ impl TransitionEventRecorder {
     }
 
     /// Highest revision recorded so far for the context.
+	#[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
     pub(crate) fn last_recorded_revision(&self, context_key: &str) -> Option<u64> {
         lock(&self.inner.state)
             .last_recorded
@@ -1195,6 +1227,7 @@ impl TransitionEventRecorder {
     }
 
     /// Highest revision fully handled (history persisted, dispatch spawned).
+	#[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
     pub(crate) fn processed_revision(&self, context_key: &str) -> Option<u64> {
         lock(&self.inner.state).processed.get(context_key).copied()
     }
@@ -1281,6 +1314,59 @@ impl Drop for TransitionEventRecorder {
     fn drop(&mut self) {
         self.inner.shutdown();
     }
+}
+
+/// Opt-in `quota_data` logging (config `logQuotaData`): one unfiltered line
+/// per accepted window, in the legacy format.
+fn log_quota_data(log: &LogSink, providers: &[ProviderSnapshot]) {
+    for provider in providers {
+        if provider.windows.is_empty() {
+            let _ = log.write_unfiltered(
+                LogLevel::Info,
+                "quota_data",
+                &format!(
+                    "quota data providerId={} providerStatus={} windows=0",
+                    log_string(&provider.id),
+                    log_string(&provider.status)
+                ),
+            );
+            continue;
+        }
+
+        for window in &provider.windows {
+            let _ = log.write_unfiltered(
+                LogLevel::Info,
+                "quota_data",
+                &format!(
+                    "quota data providerId={} providerStatus={} windowId={} used={} limit={} remaining={} usedPercent={} remainingPercent={} resetAt={} confidence={}",
+                    log_string(&provider.id),
+                    log_string(&provider.status),
+                    log_string(&window.id),
+                    log_number(window.used),
+                    log_number(window.limit),
+                    log_number(window.remaining),
+                    log_number(window.used_percent),
+                    log_number(window.remaining_percent),
+                    log_optional_string(window.reset_at.as_deref()),
+                    log_string(&window.confidence)
+                ),
+            );
+        }
+    }
+}
+
+fn log_number(value: Option<f64>) -> String {
+    value
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "null".to_string())
+}
+
+fn log_optional_string(value: Option<&str>) -> String {
+    value.map(log_string).unwrap_or_else(|| "null".to_string())
+}
+
+fn log_string(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
 }
 
 #[cfg(test)]

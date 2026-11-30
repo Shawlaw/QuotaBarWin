@@ -36,7 +36,8 @@ use crate::{
 };
 #[cfg(not(test))]
 use crate::{
-    quota::build_app_snapshot_from_config_path, refresh_scheduler::SNAPSHOT_REFRESHED_EVENT,
+    refresh_coordinator::{RefreshReason, RequestScope},
+    refresh_scheduler::SNAPSHOT_REFRESHED_EVENT,
 };
 
 const API_VERSION: u8 = 1;
@@ -520,7 +521,13 @@ fn refresh_response(state: &RequestState) -> Response<std::io::Cursor<Vec<u8>>> 
     thread::Builder::new()
         .name("quotabarwin-local-api-refresh".to_string())
         .spawn(move || {
-            let result = build_app_snapshot_from_config_path(&state.config_path);
+            // Same coordinator as every other entry (an API refresh joins the
+            // active round); the legacy event is emitted once per completion.
+            let result = crate::refresh_runtime::refresh_and_wait(
+                &state.config_path,
+                RequestScope::All,
+                RefreshReason::Api,
+            );
             match result {
                 Ok(snapshot) => {
                     let _ = state.app.emit(SNAPSHOT_REFRESHED_EVENT, snapshot);

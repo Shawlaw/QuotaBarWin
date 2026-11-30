@@ -3,8 +3,6 @@
 //!
 //! The wire shape is frozen by `fixtures/expected/refresh-view/*.json`: the
 //! tests below parse every fixture and pin the emitted field names.
-#![allow(dead_code)] // Wired into the refresh coordinator (T03) and entries (T06).
-
 use std::{path::Path, sync::OnceLock};
 
 use rand::RngExt;
@@ -162,6 +160,23 @@ impl RefreshView {
     /// "newer": they can only be adopted through an authoritative read.
     pub fn is_newer_than(&self, other: &RefreshView) -> bool {
         self.same_identity(other) && self.revision > other.revision
+    }
+
+    /// Phase of one instance; `Idle` for ids the view does not list.
+    pub fn instance_phase(&self, instance_id: &str) -> InstancePhase {
+        self.instances
+            .iter()
+            .find(|instance| instance.instance_id == instance_id)
+            .map(|instance| instance.phase)
+            .unwrap_or(InstancePhase::Idle)
+    }
+
+    /// Terminal outcome of the latest flight of one instance, if any.
+    pub fn instance_outcome(&self, instance_id: &str) -> Option<TerminalOutcome> {
+        self.instances
+            .iter()
+            .find(|instance| instance.instance_id == instance_id)
+            .and_then(|instance| instance.outcome)
     }
 }
 

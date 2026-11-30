@@ -15,8 +15,6 @@
 //! serialized inside `logger`. A panic inside the blocking execution is caught
 //! and mapped to [`RunFailure::Panic`] (in the release profile `panic` is
 //! `abort`, so there the process still terminates as before).
-#![allow(dead_code)] // Wired into the refresh coordinator (T03) and entries (T06).
-
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     path::Path,
@@ -606,8 +604,9 @@ pub(crate) fn provider_config_id(provider: &ProviderConfig) -> &str {
 mod tests {
     use super::*;
     use crate::config::ProviderConfig;
+    use crate::quota::{ProviderDiagnostics, ProviderSnapshot};
     use crate::refresh_seams::InstanceRunner;
-    use crate::refresh_test_support::{remote_provider, verification_snapshot};
+    use crate::refresh_test_support::{broken_remote_provider, remote_provider, verification_snapshot};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn write_provider_source(temp: &tempfile::TempDir, id: &str, source: &str) {
@@ -1083,5 +1082,255 @@ mod tests {
         }
         let ids: Vec<&str> = results.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, vec!["builtin-a", "builtin-b"]);
+    }
+
+    // -- moved from quota.rs (the functions under test live here now) -------
+
+    #[test]
+    fn run_provider_config_ignores_cached_paths_outside_active_config() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let config_path = temp.path().join("config.json");
+        let alien_dir = temp.path().join("alien").join("kimi");
+        std::fs::create_dir_all(&alien_dir).expect("create alien dir");
+        std::fs::write(
+            alien_dir.join("provider.json"),
+            serde_json::json!({
+                "schemaVersion": 1,
+                "id": "kimi",
+                "displayName": "Kimi",
+                "version": "1.0.0",
+                "runtime": "node",
+                "entry": "provider.cjs",
+                "requiredEnvVars": [],
+                "output": "provider-snapshot-v1"
+            })
+            .to_string(),
+        )
+        .expect("write alien manifest");
+        std::fs::write(alien_dir.join("provider.cjs"), "console.log('alien');")
+            .expect("write alien source");
+
+        let mut provider = broken_remote_provider(&temp, "kimi", "Kimi");
+        let ProviderConfig::Remote { provider_dir, .. } = &mut provider;
+        *provider_dir = Some(alien_dir.clone());
+
+        let results = run_provider_config(provider, &config_path, None, &[], None);
+
+        // The runnable cache must resolve beside the active config; the
+        // alien directory referenced by the copied config is never used.
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].status, "error");
+        assert!(results[0]
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Failed to load remote provider manifest"));
+        assert!(alien_dir.join("provider.json").is_file());
+    }
+
+    #[test]
+    fn optimistic_quota_jump_requires_a_matching_second_sample() {
+        let previous =
+            verification_snapshot(80.0, "2026-01-01T00:00:00Z", Some("2030-01-01T00:00:00Z"));
+        let initial =
+            verification_snapshot(5.0, "2026-01-01T00:01:00Z", Some("2030-01-01T00:00:00Z"));
+        let confirmation =
+            verification_snapshot(3.0, "2026-01-01T00:02:00Z", Some("2030-01-01T00:00:00Z"));
+
+        assert_eq!(
+            verification_required(&previous, &initial),
+            Some(("5h".to_string(), VerificationReason::OptimisticPercentJump))
+        );
+        assert_eq!(
+            confirmation_decision(&previous, &initial, &confirmation),
+            ConfirmationDecision::AcceptConfirmed
+        );
+    }
+
+    #[test]
+    fn verification_accepts_a_confirmation_that_reverts_to_the_prior_range() {
+        let previous =
+            verification_snapshot(80.0, "2026-01-01T00:00:00Z", Some("2030-01-01T00:00:00Z"));
+        let initial =
+            verification_snapshot(5.0, "2026-01-01T00:01:00Z", Some("2030-01-01T00:00:00Z"));
+        let confirmation =
+            verification_snapshot(79.0, "2026-01-01T00:02:00Z", Some("2030-01-01T00:00:00Z"));
+
+        assert_eq!(
+            confirmation_decision(&previous, &initial, &confirmation),
+            ConfirmationDecision::AcceptReverted
+        );
+    }
+
+    #[test]
+    fn codex_log_style_quota_rebound_does_not_publish_the_transient_recovery() {
+        // This mirrors the observed Codex pattern: used 75% (25% remaining),
+        // then a one-off used 6% (94% remaining), followed by used 82%
+        // (18% remaining). The middle response must never become the snapshot.
+        let previous =
+            verification_snapshot(75.0, "2026-01-01T00:00:00Z", Some("2030-01-01T00:00:00Z"));
+        let transient_recovery =
+            verification_snapshot(6.0, "2026-01-01T00:01:00Z", Some("2030-01-01T00:00:00Z"));
+        let rebound =
+            verification_snapshot(82.0, "2026-01-01T00:02:00Z", Some("2030-01-01T00:00:00Z"));
+
+        assert_eq!(
+            verification_required(&previous, &transient_recovery),
+            Some(("5h".to_string(), VerificationReason::OptimisticPercentJump))
+        );
+        assert_eq!(
+            confirmation_decision(&previous, &transient_recovery, &rebound),
+            ConfirmationDecision::AcceptReverted
+        );
+    }
+
+    #[test]
+    fn invalid_reset_at_is_confirmed_before_a_new_sample_is_published() {
+        let previous =
+            verification_snapshot(40.0, "2026-01-01T00:00:00Z", Some("2030-01-01T00:00:00Z"));
+        let initial = verification_snapshot(40.0, "2026-01-01T00:01:00Z", Some("not-a-time"));
+        let confirmation =
+            verification_snapshot(40.0, "2026-01-01T00:02:00Z", Some("2030-01-01T00:00:00Z"));
+
+        assert_eq!(
+            verification_required(&previous, &initial),
+            Some(("5h".to_string(), VerificationReason::InvalidResetAt))
+        );
+        assert_eq!(
+            confirmation_decision(&previous, &initial, &confirmation),
+            ConfirmationDecision::AcceptReverted
+        );
+    }
+
+    #[test]
+    fn repeated_invalid_reset_at_preserves_the_previous_snapshot_as_stale() {
+        let previous =
+            verification_snapshot(40.0, "2026-01-01T00:00:00Z", Some("2030-01-01T00:00:00Z"));
+        let initial = verification_snapshot(40.0, "2026-01-01T00:01:00Z", Some("not-a-time"));
+        let confirmation =
+            verification_snapshot(40.0, "2026-01-01T00:02:00Z", Some("still-not-a-time"));
+
+        assert_eq!(
+            confirmation_decision(&previous, &initial, &confirmation),
+            ConfirmationDecision::PreservePrevious
+        );
+        let pending = verification_pending_provider(
+            &previous,
+            Some(&confirmation),
+            VerificationReason::InvalidResetAt,
+        );
+        assert_eq!(pending.status, "stale");
+        assert_eq!(pending.windows[0].confidence, "unknown");
+    }
+
+    #[test]
+    fn regressed_provider_timestamp_requires_confirmation() {
+        let previous =
+            verification_snapshot(40.0, "2026-01-01T00:02:00Z", Some("2030-01-01T00:00:00Z"));
+        let candidate =
+            verification_snapshot(40.0, "2026-01-01T00:01:00Z", Some("2030-01-01T00:00:00Z"));
+
+        assert_eq!(
+            verification_required(&previous, &candidate),
+            Some((
+                "<provider>".to_string(),
+                VerificationReason::RegressedProviderUpdatedAt
+            ))
+        );
+    }
+
+    fn error_result(error: &str, stderr: Option<&str>) -> Vec<ProviderSnapshot> {
+        vec![ProviderSnapshot {
+            id: "test".to_string(),
+            name: "Test".to_string(),
+            status: "error".to_string(),
+            source: "remote".to_string(),
+            updated_at: None,
+            windows: vec![],
+            error: Some(error.to_string()),
+            diagnostics: stderr.map(|stderr| ProviderDiagnostics {
+                checked_at: "2026-06-15T00:00:00Z".to_string(),
+                messages: vec![],
+                command_path: Some("node".to_string()),
+                exit_code: Some(1),
+                duration_ms: Some(100),
+                timed_out: Some(false),
+                stderr: Some(stderr.to_string()),
+            }),
+            metadata: None,
+        }]
+    }
+
+    #[test]
+    fn retry_decision_retries_timeout() {
+        assert!(should_retry_provider_result(&error_result(
+            "Remote provider timed out",
+            None
+        )));
+    }
+
+    #[test]
+    fn retry_decision_retries_connection_failure() {
+        assert!(should_retry_provider_result(&error_result(
+            "error sending request: connection refused",
+            None
+        )));
+    }
+
+    #[test]
+    fn retry_decision_retries_codex_5xx() {
+        assert!(should_retry_provider_result(&error_result(
+            "Codex usage API returned 503: service unavailable",
+            None
+        )));
+    }
+
+    #[test]
+    fn retry_decision_retries_unknown_error_by_default() {
+        assert!(should_retry_provider_result(&error_result(
+            "Remote provider exited with a non-zero status",
+            Some("temporary upstream failure")
+        )));
+    }
+
+    #[test]
+    fn retry_decision_retries_oversized_stdout_is_not_retried() {
+        // An oversized stdout is a Provider bug: retrying cannot fix it.
+        assert!(!should_retry_provider_result(&error_result(
+            "Remote provider stdout exceeded the 16777216 byte capture limit",
+            None
+        )));
+    }
+
+    #[test]
+    fn retry_decision_skips_empty_token() {
+        assert!(!should_retry_provider_result(&error_result(
+            "Codex access token is empty",
+            None
+        )));
+    }
+
+    #[test]
+    fn retry_decision_skips_parse_failure() {
+        assert!(!should_retry_provider_result(&error_result(
+            "Failed to parse remote provider stdout: invalid JSON",
+            None
+        )));
+    }
+
+    #[test]
+    fn retry_decision_skips_auth_failure() {
+        assert!(!should_retry_provider_result(&error_result(
+            "Codex usage API returned 401: unauthorized",
+            None
+        )));
+    }
+
+    #[test]
+    fn retry_decision_skips_local_configuration_failure() {
+        assert!(!should_retry_provider_result(&error_result(
+            "Failed to resolve runtime: node was not found",
+            None
+        )));
     }
 }

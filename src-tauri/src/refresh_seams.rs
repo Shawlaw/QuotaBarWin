@@ -4,8 +4,6 @@
 //! The coordinator (T03) depends only on these traits. Production
 //! implementations arrive with the worker (T02) and the store / ownership /
 //! writer (T05); hermetic fakes live in `refresh_test_support`.
-#![allow(dead_code)] // Wired into the refresh coordinator (T03) and entries (T06).
-
 use std::{
     path::{Path, PathBuf},
     time::Instant,
@@ -20,8 +18,11 @@ use crate::refresh_types::{InstancePhase, RefreshView, TerminalOutcome};
 ///
 /// The coordinator snapshots these values when it queues the task; the worker
 /// never reads the live config or the store while it runs, so a config save
-/// during a network cycle cannot change what an in-flight task executes.
+/// during a network cycle cannot change what an in-flight task executes. The
+/// identity fields (`context_key`, `instance_id`, `generation`, `queued_at`,
+/// `flight_id`) are carried for diagnostics and tests.
 #[derive(Clone)]
+#[allow(dead_code)]
 pub struct InstanceTask {
     pub context_key: String,
     pub instance_id: String,
@@ -49,6 +50,7 @@ pub struct InstanceTask {
 /// be redacted and safe to log; the coordinator maps any variant to the
 /// `internal-error` terminal outcome.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)] // `Internal` is reserved for runner implementations.
 pub enum RunFailure {
     /// The worker thread / process could not be spawned.
     Spawn(String),
@@ -86,6 +88,8 @@ pub trait OwnershipGate: Send + Sync {
 pub trait SnapshotWriter: Send + Sync {
     fn enqueue(&self, context_key: &str, revision: u64, snapshot: AppSnapshot);
     fn flush(&self, context_key: &str, min_revision: u64) -> Result<(), String>;
+    /// Latest revision known to be on disk (diagnostics / tests).
+    #[allow(dead_code)]
     fn last_persisted_revision(&self, context_key: &str) -> Option<u64>;
 }
 

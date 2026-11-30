@@ -1868,11 +1868,17 @@ pub async fn remove_remote_provider(
                 LogLevel::Info,
                 &format!("provider remove finished id={id}"),
             );
-            Ok(())
+            Ok::<(), String>(())
         })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    // The removed instance's rows must leave every view at once; remaining
+    // Providers keep their accepted data (no network refresh is needed).
+    if let Ok(path) = config_path_for_app(&app) {
+        crate::refresh_runtime::config_changed(&path);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -2252,7 +2258,14 @@ pub async fn apply_remote_update(
         Ok(())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    // The plugin content changed (version/checksum): the instance's rows are
+    // dropped and the scheduler refreshes with the new generation.
+    if let Ok(path) = config_path_for_app(&app) {
+        crate::refresh_runtime::config_changed(&path);
+    }
+    crate::refresh_scheduler::signal_config_changed();
+    Ok(())
 }
 
 #[cfg(test)]

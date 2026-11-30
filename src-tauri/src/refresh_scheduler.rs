@@ -9,10 +9,7 @@ use std::{
 
 use tauri::{AppHandle, Emitter};
 
-use crate::{
-    config::{config_path_for_app, load_or_create_config},
-    quota::build_app_snapshot_from_config_path,
-};
+use crate::config::{config_path_for_app, load_or_create_config};
 
 const MIN_REFRESH_INTERVAL_SECONDS: u64 = 10;
 const INITIAL_REFRESH_DELAY: Duration = Duration::from_millis(750);
@@ -122,7 +119,14 @@ fn run_scheduler(app: AppHandle, state: Arc<SchedulerWakeState>) {
 
 fn refresh_once(app: &AppHandle) -> Result<(), String> {
     let path = config_path_for_app(app)?;
-    let snapshot = build_app_snapshot_from_config_path(&path)?;
+    // Same coordinator as every other entry: a tick joins the active round
+    // instead of starting a second one, and waits for all targets so the
+    // legacy event is emitted exactly once per completed round.
+    let snapshot = crate::refresh_runtime::refresh_and_wait(
+        &path,
+        crate::refresh_coordinator::RequestScope::All,
+        crate::refresh_coordinator::RefreshReason::Scheduled,
+    )?;
     app.emit(SNAPSHOT_REFRESHED_EVENT, snapshot)
         .map_err(|error| error.to_string())
 }

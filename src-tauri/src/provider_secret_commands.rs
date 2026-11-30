@@ -153,7 +153,7 @@ pub fn adopt_parameter_for_path(
         .ok_or_else(|| io("Unable to resolve config directory"))?
         .to_path_buf();
 
-    crate::provider_op_lock::with_provider_write(provider_id, || {
+    let outcome = crate::provider_op_lock::with_provider_write(provider_id, || {
         let mut rollback: Option<SecretRollback> = None;
 
         let outcome = update_config_at_path_with(config_path, |config| {
@@ -272,7 +272,13 @@ pub fn adopt_parameter_for_path(
                 }
             }
         }
-    })
+    });
+    // The provider and config locks are released here: the refresh store can
+    // now invalidate the instance's generation (its credentials changed).
+    if outcome.is_ok() {
+        crate::refresh_runtime::credentials_changed(config_path, provider_id);
+    }
+    outcome
 }
 
 #[tauri::command]

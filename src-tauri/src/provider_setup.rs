@@ -670,11 +670,14 @@ pub async fn save_provider_setup(
     request: SaveProviderSetupRequest,
 ) -> Result<ProviderSetupDescriptor, String> {
     let path = config_path_for_app(&app)?;
+    let setup_path = path.clone();
     let descriptor =
-        tauri::async_runtime::spawn_blocking(move || save_provider_setup_to_path(&path, request))
+        tauri::async_runtime::spawn_blocking(move || save_provider_setup_to_path(&setup_path, request))
             .await
             .map_err(|error| error.to_string())??;
     crate::refresh_scheduler::signal_config_changed();
+    // Credentials/env bindings may have changed: drop stale rows now.
+    crate::refresh_runtime::config_changed(&path);
     crate::tray::refresh_tray_menu(&app)?;
     Ok(descriptor)
 }
@@ -804,12 +807,14 @@ pub async fn test_provider_setup(
     provider_id: String,
 ) -> Result<ProviderSetupTestResult, String> {
     let path = config_path_for_app(&app)?;
+    let setup_path = path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        test_provider_setup_from_path(&path, &provider_id)
+        test_provider_setup_from_path(&setup_path, &provider_id)
     })
     .await
     .map_err(|error| error.to_string())??;
     crate::refresh_scheduler::signal_config_changed();
+    crate::refresh_runtime::config_changed(&path);
     crate::tray::refresh_tray_menu(&app)?;
     Ok(result)
 }

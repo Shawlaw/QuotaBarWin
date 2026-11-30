@@ -1914,12 +1914,17 @@ pub fn load_tray_popup_size_for_app(app: &AppHandle) -> Option<TrayPopupSize> {
 
 pub fn save_tray_popup_size_for_app(app: &AppHandle, size: TrayPopupSize) -> Result<(), String> {
     let path = config_path_for_app(app)?;
-    let mut config = load_or_create_config(&path)?.config;
-    if config.tray_popup_size == Some(size) {
-        return Ok(());
-    }
-    config.tray_popup_size = Some(size);
-    save_config_to_path(&path, &config)
+    // Field-level commit under the config write lock: a whole-file
+    // read-modify-write here could otherwise revert a concurrent Provider
+    // save that landed between the read and the write.
+    update_config_at_path(&path, |config| {
+        if config.tray_popup_size == Some(size) {
+            return Ok(false);
+        }
+        config.tray_popup_size = Some(size);
+        Ok(true)
+    })
+    .map(|_| ())
 }
 
 pub fn resolve_secret_value(value: &str, config_dir: &Path) -> Result<String, String> {
@@ -2247,6 +2252,12 @@ pub async fn save_config(
         crate::refresh_scheduler::signal_config_changed();
     } else {
         crate::refresh_scheduler::signal_schedule_changed();
+    }
+    // The refresh store re-syncs generations and republishes the view (rows
+    // of removed/changed accounts disappear at once); the scheduler signal
+    // above requests the network refresh.
+    if let Ok(path) = config_path_for_app(&app) {
+        crate::refresh_runtime::config_changed(&path);
     }
     emit_config_saved(&app, &saved);
     if let Err(error) = crate::tray::refresh_tray_menu(&app) {
@@ -2762,6 +2773,9 @@ pub async fn set_portable_mode(app: AppHandle, enabled: bool) -> Result<ConfigSt
     crate::tray::refresh_tray_menu(&app)?;
     crate::local_api::reconfigure(&app);
     crate::refresh_scheduler::signal_config_changed();
+    if let Ok(path) = config_path_for_app(&app) {
+        crate::refresh_runtime::config_changed(&path);
+    }
     config_storage_info_for_app(&app)
 }
 
@@ -2784,6 +2798,9 @@ pub async fn reset_config(app: AppHandle) -> Result<AppConfig, String> {
     crate::local_api::reconfigure(&app);
     emit_config_saved(&app, &config);
     crate::refresh_scheduler::signal_config_changed();
+    if let Ok(path) = config_path_for_app(&app) {
+        crate::refresh_runtime::config_changed(&path);
+    }
     Ok(config)
 }
 

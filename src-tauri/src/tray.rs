@@ -896,14 +896,21 @@ pub fn save_tray_popup_size_after_resize(
 
     let logical_size = tray_popup_logical_size_from_physical(size, scale_factor);
     match config::save_tray_popup_size_for_app(app, logical_size) {
-        Ok(()) => log_tray_popup_event(
-            app,
-            LogLevel::Info,
-            &format!(
-                "size persisted source=userResize physicalWidth={} physicalHeight={} scaleFactor={} logicalWidth={} logicalHeight={}",
-                size.width, size.height, scale_factor, logical_size.width, logical_size.height
-            ),
-        ),
+        Ok(()) => {
+            // Presentation-only save: keep the refresh store's config in sync
+            // (no generation changes, no network).
+            if let Ok(path) = config::config_path_for_app(app) {
+                crate::refresh_runtime::config_changed(&path);
+            }
+            log_tray_popup_event(
+                app,
+                LogLevel::Info,
+                &format!(
+                    "size persisted source=userResize physicalWidth={} physicalHeight={} scaleFactor={} logicalWidth={} logicalHeight={}",
+                    size.width, size.height, scale_factor, logical_size.width, logical_size.height
+                ),
+            )
+        }
         Err(error) => log_tray_popup_event(
             app,
             LogLevel::Warn,

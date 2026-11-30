@@ -12,8 +12,6 @@
 //!   config mutex and store lock released but still under the commit lock,
 //!   the writer and the event recorder are fed in commit order; only
 //!   afterwards is the state lock taken again for round bookkeeping.
-#![allow(dead_code)] // Constructed by the refresh entries (T06); drop with the wiring.
-
 use std::{
     any::Any,
     collections::HashMap,
@@ -56,13 +54,13 @@ pub enum RequestScope {
 }
 
 /// Which entry point asked for the refresh. Informational: scheduling follows
-/// `docs/refresh-pipeline.md` §4 for every reason (a presentation request
-/// joins an active all-scope round exactly like a manual one).
+/// `docs/refresh-pipeline.md` §4 for every reason (a tray presentation
+/// request arrives through `request_refresh` and joins an active all-scope
+/// round exactly like a manual one).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshReason {
     Manual,
     Scheduled,
-    Presentation,
     Api,
 }
 
@@ -75,6 +73,9 @@ pub struct Ticket {
 /// Result of a finished (or abandoned) ticket.
 #[derive(Debug, Clone)]
 pub struct FinalizedRefresh {
+    /// The view as of completion (tests and diagnostics read it; production
+    /// entries return the legacy snapshot).
+    #[allow(dead_code)]
     pub view: RefreshView,
     pub snapshot: Option<AppSnapshot>,
     pub error: Option<String>,
@@ -89,8 +90,10 @@ pub struct CoordinatorDeps {
     pub publisher: Arc<dyn ViewPublisher>,
     pub disk: Arc<dyn LegacyCacheReader>,
     pub clock: Arc<dyn RefreshClock>,
-    /// One store per context, created lazily on first use.
-    pub store_factory: Arc<dyn Fn() -> Box<dyn RefreshStore> + Send + Sync>,
+    /// Creates the authoritative store for a context, lazily on first use;
+    /// receives the context's config file path (credential fingerprints and
+    /// the legacy cache live beside it).
+    pub store_factory: Arc<dyn Fn(&Path) -> Box<dyn RefreshStore> + Send + Sync>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +132,8 @@ struct RoundState {
     error: Option<String>,
     /// Store revision after the round finished; what `await_ticket` flushes.
     final_revision: Option<u64>,
+    /// Entry reason of the round; kept for diagnostics only.
+    #[allow(dead_code)]
     reason: RefreshReason,
 }
 
@@ -369,6 +374,17 @@ impl RefreshCoordinator {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Config file of a known context key (used by the snapshot writer to
+    /// resolve the on-disk cache location). `None` for unknown contexts.
+    pub fn config_path_for_key(&self, context_key: &str) -> Option<PathBuf> {
+        self.lock_state()
+            .contexts
+            .get(context_key)
+            .map(|ctx| ctx.config_path.clone())
+    }
+
+    /// Diagnostics helper (tests, observability).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn is_shut_down(&self) -> bool {
         self.lock_state().shutdown
     }
@@ -567,7 +583,7 @@ impl RefreshCoordinator {
                     key: key.to_string(),
                     config_path: config_path.to_path_buf(),
                     context_id: context_id(key),
-                    store: Arc::new(Mutex::new((self.deps.store_factory)())),
+                    store: Arc::new(Mutex::new((self.deps.store_factory)(config_path))),
                     commit_lock: Arc::new(Mutex::new(())),
                     config: config.clone(),
                     flights: HashMap::new(),
@@ -2699,7 +2715,6 @@ mod tests {
             let log = Arc::new(Mutex::new(StoreLog::default()));
             let planned_paths = Arc::new(Mutex::new(vec![config_path.clone()]));
             let store_log = Arc::clone(&log);
-            let planned = Arc::clone(&planned_paths);
             let store_clock: Arc<dyn RefreshClock> = if real_store {
                 Arc::clone(&clock) as Arc<dyn RefreshClock>
             } else {
@@ -2713,25 +2728,17 @@ mod tests {
                 publisher: publisher.clone(),
                 disk: disk.clone(),
                 clock: clock.clone(),
-                store_factory: Arc::new(move || {
-                    // First store created serves the first context used.
-                    let config_path = {
-                        let mut planned = planned
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        if planned.is_empty() {
-                            PathBuf::from(CONFIG_FILE_NAME)
-                        } else {
-                            planned.remove(0)
-                        }
-                    };
+                store_factory: Arc::new(move |config_path: &Path| {
                     if real_store {
                         Box::new(crate::snapshot_store::SnapshotStore::new(
                             Arc::clone(&store_clock) as Arc<dyn RefreshClock>,
                             config_path,
                         )) as Box<dyn RefreshStore>
                     } else {
-                        Box::new(TestStore::new(Arc::clone(&store_log), config_path))
+                        Box::new(TestStore::new(
+                            Arc::clone(&store_log),
+                            config_path.to_path_buf(),
+                        ))
                     }
                 }),
             });
@@ -3103,7 +3110,7 @@ mod tests {
 
             for _ in 0..10 {
                 let joined = h
-                    .request_with(RequestScope::All, RefreshReason::Presentation)
+                    .request_with(RequestScope::All, RefreshReason::Manual)
                     .expect("ticket");
                 assert_eq!(joined, full, "presentation requests join the active all-round");
             }
