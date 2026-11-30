@@ -2165,4 +2165,105 @@ console.log(JSON.stringify({
         }];
         assert!(!should_retry_provider_result(&providers));
     }
+
+    fn wait_for_file(path: PathBuf, timeout: std::time::Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        while std::time::Instant::now() < deadline {
+            if path.exists() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        path.exists()
+    }
+
+    /// Both scripts signal `started.txt`; the slow script then blocks until
+    /// `release.txt` appears (bounded so a failure can never hang the suite).
+    fn barrier_provider_source(used_percent: f64, slow: bool) -> String {
+        let wait = if slow {
+            r#"
+const deadline = Date.now() + 20000;
+const sleeper = new Int32Array(new SharedArrayBuffer(4));
+while (!fs.existsSync(path.join(__dirname, "release.txt"))) {
+  if (Date.now() > deadline) { process.stderr.write("barrier timeout"); process.exit(3); }
+  Atomics.wait(sleeper, 0, 0, 20);
+}"#
+        } else {
+            ""
+        };
+        format!(
+            r#"const fs = require("node:fs");
+const path = require("node:path");
+fs.writeFileSync(path.join(__dirname, "started.txt"), String(Date.now()));{wait}
+console.log(JSON.stringify({{status:"ok",updatedAt:null,windows:[{{id:"weekly",label:"Weekly",usedPercent:{used_percent},confidence:"exact"}}]}}));"#
+        )
+    }
+
+    fn write_provider_source(temp: &tempfile::TempDir, id: &str, source: &str) {
+        let provider_dir =
+            crate::remote_provider_commands::remote_provider_dir_for_config_dir(temp.path(), id);
+        std::fs::write(provider_dir.join("provider.cjs"), source).expect("write provider source");
+    }
+
+    fn provider_file(temp: &tempfile::TempDir, id: &str, name: &str) -> PathBuf {
+        crate::remote_provider_commands::remote_provider_dir_for_config_dir(temp.path(), id)
+            .join(name)
+    }
+
+    /// M01 (T00 baseline reproduction / regression): a fast Provider must be
+    /// fetched and committed while a slow Provider is still blocked on its
+    /// barrier, and the committed row must already be visible to cache readers.
+    /// Reproduced failing on v1.9.1 (a309a43); enabled once the concurrent
+    /// refresh coordinator is wired into `build_app_snapshot_from_config_path`.
+    #[test]
+    #[ignore = "M01 regression: fails until the concurrent refresh coordinator lands (T06)"]
+    fn progressive_refresh_commits_fast_provider_before_slow_provider_releases() {
+        let _cache_guard = isolate_snapshot_cache();
+        let temp = tempfile::tempdir().expect("temp dir");
+        let path = temp.path().join("config.json");
+        let slow = remote_provider(&temp, "slow-a", "Slow A", true, 80.0);
+        let fast = remote_provider(&temp, "fast-b", "Fast B", true, 70.0);
+        write_provider_source(&temp, "slow-a", &barrier_provider_source(75.0, true));
+        write_provider_source(&temp, "fast-b", &barrier_provider_source(65.0, false));
+        let config = test_config(vec![slow, fast]);
+        save_config_to_path(&path, &config).expect("save config");
+
+        let refresh_path = path.clone();
+        let refresh = std::thread::spawn(move || build_app_snapshot_from_config_path(&refresh_path));
+
+        assert!(
+            wait_for_file(provider_file(&temp, "slow-a", "started.txt"), std::time::Duration::from_secs(10)),
+            "slow provider must start"
+        );
+
+        // While the slow provider is held, the fast provider must run and its
+        // accepted row must already be readable without waiting for the batch.
+        let mut fast_started = false;
+        let mut fast_value_visible = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
+            fast_started |= provider_file(&temp, "fast-b", "started.txt").exists();
+            fast_value_visible |= matches!(
+                get_cached_snapshot_from_config_path(&path),
+                Ok(Some(ref snapshot)) if snapshot.providers.iter().any(|provider| provider.id == "fast-b"
+                    && provider.windows[0].used_percent == Some(65.0))
+            );
+            if fast_started && fast_value_visible {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        std::fs::write(provider_file(&temp, "slow-a", "release.txt"), "go").expect("release slow");
+        let snapshot = refresh.join().expect("refresh thread").expect("snapshot");
+
+        assert_eq!(snapshot.providers.len(), 2);
+        assert_eq!(snapshot.providers[0].id, "slow-a");
+        assert_eq!(snapshot.providers[1].id, "fast-b");
+        assert!(fast_started, "fast provider must start while the slow provider is held");
+        assert!(
+            fast_value_visible,
+            "fast provider row must be visible before the slow provider releases"
+        );
+    }
 }
