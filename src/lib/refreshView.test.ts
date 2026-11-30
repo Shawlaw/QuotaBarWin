@@ -46,6 +46,18 @@ describe("parseRefreshView", () => {
     expect(view?.contextId).toBe("fixturectx00000001");
   });
 
+  test("accepts_the_optional_redacted_last_error_on_an_instance", () => {
+    const withError = {
+      ...pending,
+      instances: pending.instances.map((instance, index) =>
+        index === 1 ? { ...instance, outcome: "internal-error", rowIds: [], lastError: "worker panicked" } : instance
+      )
+    };
+    const view = parseRefreshView(withError);
+    expect(view?.instances[1]?.lastError).toBe("worker panicked");
+    expect(parseRefreshView({ ...pending, instances: [{ ...pending.instances[0], lastError: 42 }] })).toBeNull();
+  });
+
   test("returns_the_same_object_without_coercion", () => {
     const view = parseRefreshView(generationChange);
 

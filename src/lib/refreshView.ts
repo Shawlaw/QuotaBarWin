@@ -82,6 +82,7 @@ function isRefreshInstance(input: unknown): input is RefreshInstance {
     isOptionalCount(input.flightId) &&
     isOptionalString(input.lastAttemptAt) &&
     isOptionalString(input.lastSuccessAt) &&
+    isOptionalString(input.lastError) &&
     (input.outcome === undefined || oneOf(input.outcome, REFRESH_OUTCOMES))
   );
 }

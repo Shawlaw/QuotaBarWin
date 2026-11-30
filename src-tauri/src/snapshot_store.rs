@@ -31,7 +31,8 @@ use crate::config::{AppConfig, ProviderConfig};
 use crate::proxy::ProxyConfig;
 use crate::quota::{AppSnapshot, ProviderSnapshot};
 use crate::refresh_seams::{
-    CommitResult, ConfigSync, FlightCommit, RejectReason, RefreshClock, RefreshStore, Transition,
+    CommitResult, ConfigSync, FlightCommit, RejectReason, RefreshClock, RefreshStore, RunFailure,
+    Transition,
 };
 use crate::refresh_types::{
     context_key, InstancePhase, RefreshInstance, RefreshView, RefreshRound,
@@ -117,6 +118,8 @@ struct InstanceState {
     /// `visibleWindowIds` expansion rule (§3): restoring a window the runner
     /// dropped needs fresh data.
     last_config: Option<ProviderConfig>,
+    /// Redacted reason of the latest failed attempt without an error row.
+    last_error: Option<String>,
 }
 
 impl InstanceState {
@@ -134,6 +137,7 @@ impl InstanceState {
             generation_advanced_in_process: false,
             enabled: true,
             last_config: Some(config.clone()),
+            last_error: None,
         }
     }
 
@@ -148,6 +152,7 @@ impl InstanceState {
             outcome: self.outcome,
             stale: self.stale,
             row_ids: self.row_ids.clone(),
+            last_error: self.last_error.clone(),
         }
     }
 }
@@ -808,6 +813,11 @@ impl RefreshStore for SnapshotStore {
         let now = self.clock.now_rfc3339();
         let generation = commit.generation;
         let before = self.rows_of(id);
+        let failure_reason = commit.result.as_ref().err().map(|failure| match failure {
+            RunFailure::Spawn(message)
+            | RunFailure::Panic(message)
+            | RunFailure::Internal(message) => message.clone(),
+        });
         let merged: Result<(Vec<ProviderSnapshot>, bool), ()> = match &commit.result {
             Ok(group) => match normalize_group(group, config, &self.owners, id) {
                 Ok(normalized) => {
@@ -856,6 +866,14 @@ impl RefreshStore for SnapshotStore {
                 });
                 state.stale = stale;
                 state.last_attempt_at = Some(now.clone());
+                // Rows carry their own redacted error; the instance-level
+                // reason only surfaces when no row does.
+                state.last_error = match (run_failed || stale, group.iter().any(|row| row.error.is_some())) {
+                    (true, false) => Some(
+                        failure_reason.unwrap_or_else(|| "Provider refresh failed".to_string()),
+                    ),
+                    _ => None,
+                };
                 // A successful attempt with fresh data moves
                 // `last_success_at`; a failed attempt or a preserved
                 // (stale) result keeps the previous success time.
@@ -870,6 +888,9 @@ impl RefreshStore for SnapshotStore {
                 state.outcome = Some(TerminalOutcome::InternalError);
                 state.last_attempt_at = Some(now);
                 state.stale = !state.row_ids.is_empty();
+                state.last_error = Some(failure_reason.unwrap_or_else(|| {
+                    "Provider output could not be attributed to its instance".to_string()
+                }));
                 settle_phase(state, commit.flight_id);
                 transition.outcome = TerminalOutcome::InternalError;
                 transition.after = before;
@@ -1054,6 +1075,7 @@ impl RefreshStore for SnapshotStore {
                         outcome: None,
                         stale: false,
                         row_ids: Vec::new(),
+                        last_error: None,
                     },
                     |state| state.refresh_instance(id),
                 )
@@ -1702,6 +1724,10 @@ mod tests {
         let state = instance(&store, &h.config, "a");
         assert_eq!(state.outcome, Some(TerminalOutcome::InternalError));
         assert!(state.stale, "kept rows are shown as stale");
+        assert_eq!(
+            state.last_error.as_deref(),
+            Some("Provider output could not be attributed to its instance")
+        );
         assert_eq!(state.phase, InstancePhase::Idle);
         assert_eq!(state.flight_id, Some(7));
         assert_eq!(state.last_attempt_at.as_deref(), Some(T2));
@@ -1725,6 +1751,11 @@ mod tests {
         assert_eq!(row_values(&transition.after), vals(&[("a", Some(10.0))]));
         let state = instance(&store, &h.config, "a");
         assert_eq!(state.outcome, Some(TerminalOutcome::InternalError));
+        assert_eq!(
+            state.last_error.as_deref(),
+            Some("worker panicked"),
+            "the redacted runner failure is surfaced without a row"
+        );
         assert!(state.stale);
         assert_eq!(state.phase, InstancePhase::Idle);
         assert_eq!(state.last_attempt_at.as_deref(), Some(T2));

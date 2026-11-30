@@ -2494,6 +2494,7 @@ mod tests {
                             .get(instance_id)
                             .map(|rows| rows.iter().map(|row| row.id.clone()).collect())
                             .unwrap_or_default(),
+                        last_error: None,
                     }
                 })
                 .collect();

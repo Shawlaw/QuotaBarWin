@@ -70,6 +70,8 @@ export type RefreshInstance = {
   outcome?: RefreshOutcome;
   stale: boolean;
   rowIds: string[];
+  /** Redacted reason of a failed attempt that produced no row (runner crash). */
+  lastError?: string;
 };
 
 export type RefreshRound = {

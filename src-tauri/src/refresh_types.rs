@@ -53,6 +53,11 @@ pub struct RefreshInstance {
     pub outcome: Option<TerminalOutcome>,
     pub stale: bool,
     pub row_ids: Vec<String>,
+    /// Redacted reason of the latest failed attempt when the instance has no
+    /// row that carries it (worker panic/spawn failure, unattributable
+    /// output). Never contains secrets or raw stderr.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,6 +271,7 @@ mod tests {
             outcome: None,
             stale: false,
             row_ids: Vec::new(),
+            last_error: None,
         }
     }
 
