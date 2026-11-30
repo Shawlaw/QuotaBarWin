@@ -31,6 +31,10 @@ mod quota;
 mod quota_events;
 mod redact;
 mod refresh_scheduler;
+mod refresh_seams;
+#[cfg(test)]
+mod refresh_test_support;
+mod refresh_types;
 mod remote_provider;
 mod remote_provider_commands;
 mod remote_provider_runner;
