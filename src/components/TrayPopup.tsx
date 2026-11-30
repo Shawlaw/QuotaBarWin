@@ -321,10 +321,10 @@ export function TrayPopup({
   const providerRefs = useRef(new Map<string, HTMLElement>());
   const captureInFlight = useRef<string | null>(null);
   const captureFeedbackTimer = useRef<number | null>(null);
-  // Presentation ids that already requested a refresh round (one request per id).
-  const lastRefreshedPresentationId = useRef(0);
-  // Presentation ids already seen by either path, so show/focus of the same id never reads twice.
-  const lastSeenPresentationId = useRef(0);
+  // Presentation ids that already ran their presentation. Whichever of the
+  // `tray-popup-shown` event or the focus fallback sees a new id first performs
+  // it exactly once: one authoritative read and one refresh ticket per id.
+  const lastRequestedPresentationId = useRef(0);
   const lastRequestedAutoHeight = useRef<number | null>(null);
   const scheduleAutoHeightRef = useRef<() => void>(() => undefined);
   const pendingTitleDrag = useRef<TitleDragStart | null>(null);
@@ -366,12 +366,11 @@ export function TrayPopup({
   }, []);
 
   const refreshForPresentation = useCallback((presentationId: number) => {
-    if (!Number.isFinite(presentationId) || presentationId <= lastRefreshedPresentationId.current) {
+    if (!Number.isFinite(presentationId) || presentationId <= lastRequestedPresentationId.current) {
       return;
     }
 
-    lastRefreshedPresentationId.current = presentationId;
-    lastSeenPresentationId.current = Math.max(lastSeenPresentationId.current, presentationId);
+    lastRequestedPresentationId.current = presentationId;
     blurStalePopupFocus();
     void getConfig().then(setConfig).catch(() => undefined);
     void syncAppUpdateStatus();
@@ -381,20 +380,17 @@ export function TrayPopup({
     requestRefreshAll();
   }, [revalidate, requestRefreshAll, syncAppUpdateStatus]);
 
+  // Focus is the fallback for a missed `tray-popup-shown` event (the webview
+  // may not have been ready yet): it runs the same one-request-per-id
+  // handling, so a presentation never goes by without a round and never gets
+  // two, whichever of show/focus sees the id first.
   const syncTrayPopupPresentation = useCallback(async () => {
     try {
-      const presentationId = await getTrayPopupPresentationId();
-      if (!Number.isFinite(presentationId) || presentationId <= lastSeenPresentationId.current) {
-        return;
-      }
-      // Focus is only a best-effort fallback for a missed tray-popup-shown
-      // event: read the authoritative view, never start a second round.
-      lastSeenPresentationId.current = presentationId;
-      revalidate();
+      refreshForPresentation(await getTrayPopupPresentationId());
     } catch {
       // Without a presentation id there is nothing to fall back to.
     }
-  }, [revalidate]);
+  }, [refreshForPresentation]);
 
   useEffect(() => {
     let isMounted = true;

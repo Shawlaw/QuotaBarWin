@@ -880,23 +880,29 @@ test("tray_popup_uses_window_focus_to_revalidate_a_missed_presentation", async (
 
   await waitFor(() => expect(mocks.listeners.trayShown).toBeDefined());
   const readsBefore = harness.read.mock.calls.length;
+  // The webview was not ready for this presentation's `tray-popup-shown`
+  // event: focus is the fallback and runs the whole presentation, i.e. one
+  // authoritative read plus exactly one refresh ticket.
   mocks.state.presentationId = 1;
   fireEvent.focus(window);
 
-  // Focus is a fallback read for a missed presentation; it never starts a round.
+  await waitFor(() => expect(harness.request).toHaveBeenCalledTimes(1));
+  expect(harness.request).toHaveBeenCalledWith({ scope: "all" });
   await waitFor(() => expect(harness.read).toHaveBeenCalledTimes(readsBefore + 1));
-  expect(harness.request).not.toHaveBeenCalled();
 
+  // The same id on focus again neither reads nor requests again.
   fireEvent.focus(window);
   await settle();
+  expect(harness.request).toHaveBeenCalledTimes(1);
   expect(harness.read).toHaveBeenCalledTimes(readsBefore + 1);
-  expect(harness.request).not.toHaveBeenCalled();
 
-  // A presentation id the focus path already saw still requests exactly once.
+  // The delayed event for that id arrives: nothing more is requested.
   await act(async () => {
     mocks.listeners.trayShown?.(1);
   });
-  await waitFor(() => expect(harness.request).toHaveBeenCalledTimes(1));
+  await settle();
+  expect(harness.request).toHaveBeenCalledTimes(1);
+  expect(harness.read).toHaveBeenCalledTimes(readsBefore + 1);
 
   await act(async () => {
     mocks.listeners.trayShown?.(2);
@@ -909,35 +915,43 @@ test("tray_popup_requests_exactly_one_refresh_per_presentation", async () => {
   await renderTray(harness);
 
   await waitFor(() => expect(mocks.listeners.trayShown).toBeDefined());
-  await act(async () => {
-    mocks.listeners.trayShown?.(7);
-  });
-  await act(async () => {
-    mocks.listeners.trayShown?.(7);
-  });
 
+  // Shown first: a duplicate event and the focus of the same id do nothing.
+  await act(async () => {
+    mocks.listeners.trayShown?.(7);
+  });
+  await act(async () => {
+    mocks.listeners.trayShown?.(7);
+  });
   await waitFor(() => expect(harness.request).toHaveBeenCalledTimes(1));
   await settle();
   expect(harness.request.mock.calls.map((call) => call[0])).toEqual([{ scope: "all" }]);
-  const readsAfterPresentation = harness.read.mock.calls.length;
-
-  // Show and focus of the same presentationId never trigger twice.
+  const readsAfterShown = harness.read.mock.calls.length;
   mocks.state.presentationId = 7;
   fireEvent.focus(window);
   await settle();
   expect(harness.request).toHaveBeenCalledTimes(1);
-  expect(harness.read).toHaveBeenCalledTimes(readsAfterPresentation);
+  expect(harness.read).toHaveBeenCalledTimes(readsAfterShown);
 
-  await act(async () => {
-    mocks.listeners.trayShown?.(7);
-  });
+  // Focus first (the event was missed): the later event for the same id does
+  // nothing, so the count stays one per id regardless of the order.
+  mocks.state.presentationId = 8;
+  fireEvent.focus(window);
+  await waitFor(() => expect(harness.request).toHaveBeenCalledTimes(2));
   await settle();
-  expect(harness.request).toHaveBeenCalledTimes(1);
-
+  const readsAfterFocus = harness.read.mock.calls.length;
   await act(async () => {
     mocks.listeners.trayShown?.(8);
   });
-  await waitFor(() => expect(harness.request).toHaveBeenCalledTimes(2));
+  await settle();
+  expect(harness.request).toHaveBeenCalledTimes(2);
+  expect(harness.read).toHaveBeenCalledTimes(readsAfterFocus);
+
+  // The next presentation requests again.
+  await act(async () => {
+    mocks.listeners.trayShown?.(9);
+  });
+  await waitFor(() => expect(harness.request).toHaveBeenCalledTimes(3));
 });
 
 test("tray_popup_rapid_presentations_never_block_and_stay_bounded", async () => {
