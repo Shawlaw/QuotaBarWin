@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 29,
+  "refreshIntervalSeconds": 300,
+  "displayMode": "remaining",
+  "lowQuotaWarningThreshold": 20.0,
+  "launchAtStartup": false,
+  "logLevel": "info",
+  "logMaxBytes": 10485760,
+  "logQuotaData": false,
+  "language": "zh-CN",
+  "theme": "system",
+  "networkProxy": null,
+  "trayPopupPosition": null,
+  "trayPopupSize": null,
+  "appUpdate": {
+    "autoCheck": true
+  },
+  "localApi": {
+    "enabled": false,
+    "bindTarget": {
+      "kind": "loopback"
+    },
+    "port": 41833
+  },
+  "notifications": {
+    "toastEnabled": false,
+    "webhookEnabled": false,
+    "webhooks": [],
+    "events": [
+      "app-update-applied",
+      "quota-reset",
+      "quota-recovered-unexpected",
+      "quota-exhausted",
+      "quota-low",
+      "provider-error",
+      "provider-recovered"
+    ]
+  },
+  "secretsStorage": "encrypted",
+  "secretsEncryptionPromptPending": false,
+  "remoteProviderRegistry": {
+    "registryUrl": "https://raw.githubusercontent.com/Shawlaw/QuotaBarWin/main/examples/remote-providers/registry.json",
+    "providerProxyUrl": null,
+    "autoUpdate": true
+  },
+  "providers": []
+}

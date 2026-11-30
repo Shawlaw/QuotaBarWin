@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "providers": [
+    {
+      "id": "golden-ok-a",
+      "name": "Golden A",
+      "status": "ok",
+      "source": "remote",
+      "updatedAt": null,
+      "windows": [
+        {
+          "id": "weekly",
+          "label": "Weekly",
+          "used": null,
+          "limit": null,
+          "unit": null,
+          "usedPercent": 28.0,
+          "remainingPercent": 72.0,
+          "resetAt": null,
+          "resetText": null,
+          "confidence": "exact"
+        }
+      ],
+      "error": null,
+      "diagnostics": {
+        "checkedAt": "<TS>",
+        "messages": [],
+        "commandPath": "<NODE_EXE>",
+        "exitCode": 0,
+        "durationMs": "<DURATION_MS>",
+        "timedOut": false,
+        "stderr": null
+      },
+      "metadata": null
+    },
+    {
+      "id": "golden-ok-b",
+      "name": "Golden B",
+      "status": "ok",
+      "source": "remote",
+      "updatedAt": null,
+      "windows": [
+        {
+          "id": "weekly",
+          "label": "Weekly",
+          "used": null,
+          "limit": null,
+          "unit": null,
+          "usedPercent": 64.0,
+          "remainingPercent": 36.0,
+          "resetAt": null,
+          "resetText": null,
+          "confidence": "exact"
+        }
+      ],
+      "error": null,
+      "diagnostics": {
+        "checkedAt": "<TS>",
+        "messages": [],
+        "commandPath": "<NODE_EXE>",
+        "exitCode": 0,
+        "durationMs": "<DURATION_MS>",
+        "timedOut": false,
+        "stderr": null
+      },
+      "metadata": null
+    },
+    {
+      "id": "golden-broken",
+      "name": "Golden Broken",
+      "status": "error",
+      "source": "remote",
+      "updatedAt": "<TS>",
+      "windows": [],
+      "error": "Failed to load remote provider manifest: IO error: <OS_ERROR_MESSAGE> (os error 3)",
+      "diagnostics": {
+        "checkedAt": "<TS>",
+        "messages": [
+          "Failed to load remote provider manifest: IO error: <OS_ERROR_MESSAGE> (os error 3)"
+        ],
+        "commandPath": null,
+        "exitCode": null,
+        "durationMs": null,
+        "timedOut": null,
+        "stderr": null
+      },
+      "metadata": null
+    }
+  ],
+  "refreshedAt": "<TS>"
+}
