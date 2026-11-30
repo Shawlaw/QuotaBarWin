@@ -2066,7 +2066,10 @@ type ProviderRefreshSignature<'a> = (
 /// flags), bookkeeping timestamps, setup state, and the update schedule are
 /// deliberately absent: changing them must re-project existing data, not rerun
 /// Providers.
-fn provider_refresh_signature(provider: &ProviderConfig) -> ProviderRefreshSignature<'_> {
+///
+/// Also the input of the per-instance refresh generation (`docs/refresh-pipeline.md`
+/// §3): a change to any of these fields invalidates in-flight results.
+pub(crate) fn provider_refresh_signature(provider: &ProviderConfig) -> ProviderRefreshSignature<'_> {
     let ProviderConfig::Remote {
         version,
         manifest_url,

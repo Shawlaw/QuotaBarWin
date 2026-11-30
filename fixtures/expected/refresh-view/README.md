@@ -14,3 +14,11 @@ Authoritative `RefreshView` envelopes (`schemaVersion: 1`) shared by the Rust
 
 Normalization for comparisons: `sessionId`/`contextId` are fixed strings; all
 timestamps are fixed RFC 3339 values with milliseconds.
+
+Shape note: the fixtures omit absent optional snapshot fields (`used`, `limit`,
+`unit`, `resetText`, `error`, `diagnostics`, `metadata`) and write integers
+(`80`) for readability. The live `refresh-view-updated` payload serializes the
+legacy snapshot exactly as `get_cached_snapshot` always has — absent optionals
+as explicit `null` and percentages as JSON numbers (`80.0`), which TypeScript
+and Rust consumers accept identically. The envelope, `instances[]` and
+`rounds[]` shapes are byte-exact (Rust `refresh_types` tests pin them).
