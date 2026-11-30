@@ -87,6 +87,9 @@ pub trait SnapshotWriter: Send + Sync {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Transition {
     pub context_key: String,
+    /// Config file of the context, so the recorder can read the notification
+    /// settings that are current at detection time.
+    pub config_path: PathBuf,
     pub instance_id: String,
     pub generation: u64,
     pub outcome: TerminalOutcome,
@@ -178,6 +181,10 @@ pub struct ConfigSync {
     /// True when rows, instance state or presentation revision changed, i.e.
     /// a new view must be published.
     pub changed: bool,
+    /// True when accepted rows were dropped (identity-set change, delete,
+    /// disable): the coordinator must flush the writer synchronously before
+    /// publishing, so a cold start never re-adopts the old account's rows.
+    pub urgent: bool,
 }
 
 /// Authoritative per-context state behind the coordinator (implemented by
@@ -188,9 +195,12 @@ pub struct ConfigSync {
 pub trait RefreshStore: Send {
     /// Applies `config`: creates generation entries, bumps generations whose
     /// signature changed (identity-set change drops the instance's rows,
-    /// proxy/timeout-only change marks them stale), drops rows of
-    /// deleted/disabled instances, and advances the presentation revision
-    /// when presentation-relevant fields changed.
+    /// proxy/timeout-only change and `visibleWindowIds` expansion mark them
+    /// stale), drops rows of deleted/disabled instances, and advances the
+    /// presentation revision when presentation-relevant fields changed. The
+    /// signature is re-derived from `config` on every call (sorted keys,
+    /// credential-file stat fingerprint), so an external config or secret
+    /// file edit is detected here even if no signal was received.
     fn sync_config(&mut self, config: &AppConfig) -> ConfigSync;
     /// Explicit bump for an instance whose managed credentials were written
     /// (treated as an identity-set change). Returns false for unknown ids.
@@ -203,6 +213,9 @@ pub trait RefreshStore: Send {
     /// Validates the flight against `config` (existence, enabled, unchanged
     /// generation), merges the group per §2 and assigns the next revision on
     /// success. Updates `lastAttemptAt`/`lastSuccessAt`/`outcome`/`stale`.
+    /// Implementations first run the same signature derivation as
+    /// `sync_config`, so a commit can never land for a stale generation even
+    /// when the caller skipped `sync_config`.
     fn commit(&mut self, config: &AppConfig, commit: &FlightCommit) -> CommitResult;
     /// Adopts a legacy snapshot (cold start or external-process disk update):
     /// rows are attributed by exact id and only for instances whose

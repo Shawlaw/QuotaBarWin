@@ -1,5 +1,6 @@
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
 import {
   applyAppUpdate,
   applyRemoteUpdate,
@@ -13,8 +14,10 @@ import {
   getCachedSnapshot,
   getProviderSetup,
   getInstalledRemoteProviderManifest,
+  getRefreshView,
   installRemoteProviderManifest,
   installRemoteProviderRegistry,
+  listenRefreshViewUpdated,
   migrateRemoteProvidersToRegistry,
   getConfig,
   getNetworkProxy,
@@ -26,6 +29,7 @@ import {
   refreshRemoteProvider,
   refreshSnapshot,
   removeRemoteProvider,
+  requestRefresh,
   resetTrayPopupSize,
   saveConfig,
   saveProviderSetup,
@@ -37,7 +41,8 @@ import {
   testProviderSetup,
   startResizingCurrentWindow,
 } from "./api";
-import type { AppConfig, AppSnapshot } from "../types";
+import type { AppConfig, AppSnapshot, RefreshView } from "../types";
+import refreshViewFixture from "../../fixtures/expected/refresh-view/02-c-first.json";
 
 afterEach(() => {
   clearMocks();
@@ -480,4 +485,78 @@ test("api_invokes_remote_provider_commands", async () => {
     updateManifestUrl: "https://example.com/kimi/provider.json",
   });
   expect(payloads.refresh_remote_provider).toEqual({ id: "remote-kimi" });
+});
+
+test("api_invokes_refresh_view_commands_with_exact_names_and_args", async () => {
+  const calls: Array<{ cmd: string; payload?: unknown }> = [];
+  mockIPC((cmd, payload) => {
+    calls.push({ cmd, payload });
+    if (cmd === "get_refresh_view" || cmd === "request_refresh") {
+      return refreshViewFixture;
+    }
+    throw new Error(`unexpected command ${cmd}`);
+  });
+
+  await expect(getRefreshView()).resolves.toBe(refreshViewFixture);
+  await expect(requestRefresh({ scope: "all" })).resolves.toBe(refreshViewFixture);
+  await expect(
+    requestRefresh({ scope: "provider", providerId: "fixture-a" }),
+  ).resolves.toBe(refreshViewFixture);
+
+  expect(calls).toEqual([
+    { cmd: "get_refresh_view", payload: {} },
+    { cmd: "request_refresh", payload: { scope: { scope: "all" } } },
+    {
+      cmd: "request_refresh",
+      payload: { scope: { scope: "provider", providerId: "fixture-a" } },
+    },
+  ]);
+});
+
+test("api_returns_null_for_invalid_refresh_view_payloads", async () => {
+  mockIPC((cmd) => {
+    if (cmd === "get_refresh_view") {
+      return { schemaVersion: 2, sessionId: "s", revision: 1 };
+    }
+    if (cmd === "request_refresh") {
+      return "not-a-view";
+    }
+    throw new Error(`unexpected command ${cmd}`);
+  });
+
+  await expect(getRefreshView()).resolves.toBeNull();
+  await expect(requestRefresh({ scope: "all" })).resolves.toBeNull();
+});
+
+test("api_propagates_request_refresh_backend_errors", async () => {
+  mockIPC((cmd) => {
+    if (cmd === "request_refresh") {
+      throw "Provider fixture-x was not found";
+    }
+    throw new Error(`unexpected command ${cmd}`);
+  });
+
+  await expect(
+    requestRefresh({ scope: "provider", providerId: "fixture-x" }),
+  ).rejects.toBe("Provider fixture-x was not found");
+});
+
+test("api_listens_to_refresh_view_updated_and_drops_malformed_payloads", async () => {
+  mockIPC(
+    (cmd) => {
+      throw new Error(`unexpected command ${cmd}`);
+    },
+    { shouldMockEvents: true },
+  );
+  const onView = vi.fn<(view: RefreshView) => void>();
+  const unlisten = await listenRefreshViewUpdated(onView);
+
+  await emit("refresh-view-updated", refreshViewFixture);
+  await emit("refresh-view-updated", { schemaVersion: 1, sessionId: "garbage" });
+  expect(onView).toHaveBeenCalledTimes(1);
+  expect(onView).toHaveBeenCalledWith(refreshViewFixture);
+
+  await unlisten();
+  await emit("refresh-view-updated", refreshViewFixture);
+  expect(onView).toHaveBeenCalledTimes(1);
 });
