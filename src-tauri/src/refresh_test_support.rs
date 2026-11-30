@@ -722,6 +722,8 @@ pub fn test_task(instance_id: &str, generation: u64, flight_id: u64) -> Instance
         global_proxy: None,
         recovery_messages: Vec::new(),
         previous_group: Vec::new(),
+        log_level: "info".to_string(),
+        log_max_bytes: crate::config::DEFAULT_LOG_MAX_BYTES,
         queued_at: Instant::now(),
         flight_id,
     }
@@ -1155,6 +1157,11 @@ mod tests {
         assert_eq!(task.context_key, "test-context");
         assert!(task.previous_group.is_empty() && task.recovery_messages.is_empty());
         assert!(task.global_proxy.is_none());
+        assert_eq!(task.log_level, "info");
+        assert_eq!(
+            task.log_max_bytes,
+            crate::config::DEFAULT_LOG_MAX_BYTES
+        );
         let cloned = task.clone();
         assert_eq!(cloned.instance_id, task.instance_id);
         assert_eq!(cloned.queued_at, task.queued_at);
