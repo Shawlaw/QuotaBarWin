@@ -1,0 +1,4 @@
+{
+  "exists": false,
+  "note": "The baseline does not write events.quotaBarWin.json on a first refresh: detect_provider_events only diffs Providers present in both the previous and the current snapshot, and append_events persists nothing for an empty batch."
+}

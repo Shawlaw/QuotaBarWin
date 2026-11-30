@@ -1,0 +1,5 @@
+# Byte-exact CLI goldens: stdout lines end with a bare LF and must compare
+# equal after checkout, so core.autocrlf must never rewrite them to CRLF.
+*.txt text eol=lf
+*.json text eol=lf
+*.ps1 text eol=lf

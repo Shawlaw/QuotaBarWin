@@ -1,0 +1,30 @@
+QuotaBarWin CLI - machine-readable quota checks for agents
+
+Usage:
+  QuotaBarWin.Cli.exe get [--provider ID] [--window ID] [--refresh|--cached] [--config PATH]
+  QuotaBarWin.Cli.exe check --provider ID --window ID --min-remaining-percent NUMBER
+                            [--refresh|--cached] [--config PATH]
+  QuotaBarWin.Cli.exe validate (--provider ID | --manifest PATH) [--source PATH] [--config PATH]
+
+Commands always write one JSON object to stdout, except --help and --version.
+
+Exit codes for check:
+  0   quota is at or above the requested threshold
+  10  quota is below the requested threshold; defer or switch work
+  11  quota cannot be safely assessed (provider error/stale data/missing percentage)
+  20  refresh, configuration, or lookup failed
+  30  provider validation found one or more errors
+
+Options:
+  --refresh                         Refresh the Provider before reading (default).
+  --cached                          Read the last on-disk snapshot without a network refresh.
+  --provider ID                     Installed Provider instance ID.
+  --window ID                       Stable quota window ID, such as 5h or weekly.
+  --min-remaining-percent NUMBER    Required by check; range 0 through 100.
+  --config PATH                     Use this config file instead of the normal portable/AppData config.
+  --manifest PATH                   Validate a Provider manifest and its adjacent source script.
+  --source PATH                     Source script to validate with --manifest (overrides manifest entry).
+  --run                             With --provider, execute the cached script and validate its output.
+  --json                            Accepted for script compatibility; JSON is always used.
+  --help, -h                        Show this help.
+  --version                         Show the CLI version.
