@@ -261,6 +261,28 @@ pub fn shutdown() {
     Arc::clone(&pipeline.ownership).release_all();
 }
 
+/// Test diagnostics: whether this process currently holds the cross-process
+/// refresh owner lock of the given config's context.
+#[cfg(test)]
+pub fn ownership_is_held(config_path: &Path) -> bool {
+    let key = crate::refresh_types::context_key(config_path);
+    pipeline().ownership.is_held(&key)
+}
+
+/// Test diagnostics: whether a writer thread is alive for the context.
+#[cfg(test)]
+pub fn writer_alive(config_path: &Path) -> bool {
+    let key = crate::refresh_types::context_key(config_path);
+    pipeline().writer.writer_alive(&key)
+}
+
+/// Test diagnostics: redacted last write error of the context.
+#[cfg(test)]
+pub fn writer_last_error(config_path: &Path) -> Option<String> {
+    let key = crate::refresh_types::context_key(config_path);
+    pipeline().writer.last_error(&key)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
