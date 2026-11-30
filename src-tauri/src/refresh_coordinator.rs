@@ -220,6 +220,9 @@ struct CoordinatorState {
     contexts: HashMap<String, ContextState>,
     /// Process-wide permits in use.
     running: usize,
+    /// High-water mark of `running` (observability §11; stress tests assert
+    /// it never exceeds the budget).
+    peak_running: usize,
     next_flight_id: u64,
     next_refresh_id: u64,
     shutdown: bool,
@@ -359,6 +362,7 @@ impl RefreshCoordinator {
             state: Mutex::new(CoordinatorState {
                 contexts: HashMap::new(),
                 running: 0,
+                peak_running: 0,
                 next_flight_id: 0,
                 next_refresh_id: 0,
                 shutdown: false,
@@ -387,6 +391,18 @@ impl RefreshCoordinator {
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn is_shut_down(&self) -> bool {
         self.lock_state().shutdown
+    }
+
+    /// High-water mark of concurrently running workers (observability §11).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn peak_running(&self) -> usize {
+        self.lock_state().peak_running
+    }
+
+    /// Workers currently executing across every context.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn running_now(&self) -> usize {
+        self.lock_state().running
     }
 
     /// Registers a round and returns immediately; no network runs on the
@@ -1022,6 +1038,7 @@ impl RefreshCoordinator {
         actions: &mut Vec<Action>,
     ) -> bool {
         state.running += 1;
+        state.peak_running = state.peak_running.max(state.running);
         let Some(ctx) = state.contexts.get_mut(key) else {
             state.running -= 1;
             return false;

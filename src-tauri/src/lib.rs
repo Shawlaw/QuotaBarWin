@@ -33,6 +33,10 @@ mod quota_events;
 mod redact;
 mod refresh_coordinator;
 mod refresh_durability;
+#[cfg(test)]
+mod refresh_live_chain;
+#[cfg(test)]
+mod refresh_pipeline_tests;
 mod refresh_runtime;
 mod refresh_scheduler;
 mod refresh_seams;

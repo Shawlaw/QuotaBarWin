@@ -124,7 +124,7 @@ RefreshView {
   instances: [{ instanceId, generation, phase: "idle"|"queued"|"running",
                 flightId?, lastAttemptAt?, lastSuccessAt?,
                 outcome?: "accepted"|"failed"|"superseded"|"disabled"|"canceled"|"internal-error",
-                stale, rowIds: [] }],
+                stale, rowIds: [], lastError? }],
   rounds: [{ refreshId, scope: "all"|"provider", targetId?, total, terminal,
              accepted, failed, superseded, canceled, startedAt, finishedAt? }],
   configPresentationRevision
@@ -132,7 +132,7 @@ RefreshView {
 ```
 
 - Tauri 命令：`get_refresh_view() -> RefreshView`（只读、无网络、立即返回）；`request_refresh({scope:"all"} | {scope:"provider", providerId}) -> RefreshView`（登记票据并立即返回当前视图；无效 ID 返回与既有单项刷新相同的错误）。Tauri 事件：`refresh-view-updated`，payload 为完整 `RefreshView`，每次组提交立即发送（不等整批）；queued/running 等不涉及额度的状态可批处理。
-- payload 只含脱敏字段：不含配置明文、token、原始请求/响应或可能含凭据的 stderr（`ProviderSnapshot.diagnostics` 字段沿用既有脱敏规则）。
+- payload 只含脱敏字段：不含配置明文、token、原始请求/响应或可能含凭据的 stderr（`ProviderSnapshot.diagnostics` 字段沿用既有脱敏规则）。`instances[].lastError` 仅在该实例没有可承载错误的行（例如 worker 崩溃/无法归属的输出）时出现，内容已脱敏。
 - 前端规则：先注册监听（等待成功）再读权威视图；读与事件全部经过同一 reducer：同 session/context 只接受更大 revision，同 revision 幂等；不同 session 或不同 context 只能由权威读取切换；完整 envelope 可跳过中间 revision；focus/presentation/reopen 主动读取；监听失败退化为有界缓存读/重连，不轮询网络。
 - 既有 `snapshot-refreshed` 事件保持原 payload 与完成时机（每个 legacy 完成边界只 emit 一次：后台定时与 Local API 刷新），**不再**直接驱动新版 UI 的无条件覆盖；legacy `get_cached_snapshot` / 命令返回值同样不得无条件替换前端状态。
 

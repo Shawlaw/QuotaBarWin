@@ -110,6 +110,14 @@ pub fn write_structured_log(
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
 
+    let message = redact_sensitive(message);
+    // Rotation is check-then-act and the append is a fresh open per line, so
+    // both must run under one lock: concurrent writers never interleave
+    // partial lines, lose entries, or race the rename. The timestamp is taken
+    // inside the lock too, so stamps follow write order across a rotation.
+    let _guard = log_write_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let now = Local::now();
     let entry = LogEntry {
         timestamp: now.timestamp_millis(),
@@ -121,15 +129,9 @@ pub fn write_structured_log(
         ),
         level,
         target,
-        message: redact_sensitive(message),
+        message,
     };
     let line = serde_json::to_string(&entry).map_err(|error| error.to_string())?;
-    // Rotation is check-then-act and the append is a fresh open per line, so
-    // both must run under one lock: concurrent writers never interleave
-    // partial lines, lose entries, or race the rename.
-    let _guard = log_write_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     rotate_if_needed(path, max_bytes, line.len() as u64 + 1)?;
     let mut file = OpenOptions::new()
         .create(true)
