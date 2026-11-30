@@ -2,12 +2,22 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
 };
 
 use chrono::Local;
 use serde::Serialize;
 
 use crate::{config::AppConfig, redact::redact_sensitive};
+
+/// Serializes every log write (append + rotation check) process-wide.
+/// Concurrent Provider runs share one `quotabarwin.log`; without this the
+/// check-then-act rotation races and concurrent appends can lose lines.
+static LOG_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn log_write_lock() -> &'static Mutex<()> {
+    LOG_WRITE_LOCK.get_or_init(|| Mutex::new(()))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -114,6 +124,12 @@ pub fn write_structured_log(
         message: redact_sensitive(message),
     };
     let line = serde_json::to_string(&entry).map_err(|error| error.to_string())?;
+    // Rotation is check-then-act and the append is a fresh open per line, so
+    // both must run under one lock: concurrent writers never interleave
+    // partial lines, lose entries, or race the rename.
+    let _guard = log_write_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     rotate_if_needed(path, max_bytes, line.len() as u64 + 1)?;
     let mut file = OpenOptions::new()
         .create(true)
@@ -235,6 +251,79 @@ mod tests {
             fs::metadata(&path).expect("current metadata").len()
                 + fs::metadata(&rotated).expect("rotated metadata").len()
                 <= 800
+        );
+    }
+
+    /// Concurrent Provider runs share one log file: every line must land
+    /// exactly once (no lost or torn entries) and rotation must still happen
+    /// at `log_max_bytes`. 8 writers × 800 lines ≈ 0.75 MiB against a 1 MiB
+    /// limit, so the file rotates exactly once and nothing is discarded.
+    #[test]
+    fn concurrent_writers_land_every_line_exactly_once_and_rotate() {
+        const THREADS: usize = 8;
+        const LINES: usize = 800;
+        const MAX_BYTES: u64 = 1024 * 1024;
+        let temp = tempfile::tempdir().expect("temp dir");
+        let path = temp.path().join("app.log");
+        let log_path = path.as_path();
+
+        std::thread::scope(|scope| {
+            for thread in 0..THREADS {
+                scope.spawn(move || {
+                    for index in 0..LINES {
+                        write_structured_log(
+                            log_path,
+                            LogLevel::Info,
+                            "concurrent",
+                            &format!("writer-{thread} line-{index:04}"),
+                            MAX_BYTES,
+                        )
+                        .expect("write log");
+                    }
+                });
+            }
+        });
+
+        let rotated_path = path.with_extension("log.1");
+        assert!(
+            rotated_path.exists(),
+            "rotation must still happen at log_max_bytes"
+        );
+        let current = fs::read_to_string(&path).expect("current log");
+        let rotated = fs::read_to_string(&rotated_path).expect("rotated log");
+        for (name, file) in [("current", &path), ("rotated", &rotated_path)] {
+            assert!(
+                fs::metadata(file).expect("metadata").len() <= MAX_BYTES / 2,
+                "{name} stays within the active half of the limit"
+            );
+        }
+        for line in rotated.lines().chain(current.lines()) {
+            serde_json::from_str::<serde_json::Value>(line)
+                .unwrap_or_else(|error| panic!("intact JSON line (no torn write): {error}: {line}"));
+        }
+
+        let entry = |line: &str| serde_json::from_str::<serde_json::Value>(line).expect("entry");
+        let mut seen = std::collections::HashSet::new();
+        for line in rotated.lines().chain(current.lines()) {
+            let message = entry(line)["message"].as_str().expect("message").to_string();
+            assert!(seen.insert(message.clone()), "line landed twice: {message}");
+        }
+        assert_eq!(seen.len(), THREADS * LINES, "no line is lost");
+        for thread in 0..THREADS {
+            for index in 0..LINES {
+                assert!(
+                    seen.contains(&format!("writer-{thread} line-{index:04}")),
+                    "missing writer-{thread} line-{index:04}"
+                );
+            }
+        }
+
+        // Everything in the rotated file was written before anything in the
+        // current one, so a reader concatenating both sees every line once.
+        let stamp = |line: &str| entry(line)["timestamp"].as_i64().expect("timestamp");
+        assert!(
+            rotated.lines().map(stamp).max().unwrap_or_default()
+                <= current.lines().map(stamp).min().unwrap_or_default()
         );
     }
 }

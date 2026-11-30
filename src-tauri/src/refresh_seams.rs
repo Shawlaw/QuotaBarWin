@@ -34,6 +34,13 @@ pub struct InstanceTask {
     pub recovery_messages: Vec<String>,
     /// The instance's last accepted output group, for retry stabilization.
     pub previous_group: Vec<ProviderSnapshot>,
+    /// `AppConfig.log_level` frozen with the task. The runner builds its
+    /// `LogSink` from exactly these two values (see
+    /// `provider_execution::task_log_sink`); the whole config is deliberately
+    /// not copied into the task.
+    pub log_level: String,
+    /// `AppConfig.log_max_bytes` frozen with the task (log rotation limit).
+    pub log_max_bytes: u64,
     pub queued_at: Instant,
     pub flight_id: u64,
 }
