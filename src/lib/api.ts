@@ -15,6 +15,8 @@ import type {
   ProxyConfig,
   ProxyTestResult,
   QuotaEvent,
+  RefreshRequestScope,
+  RefreshView,
   RemoteProviderCatalogResult,
   RemoteProviderConfig,
   RemoteProviderManifest,
@@ -27,6 +29,7 @@ import type {
   TestNotificationResult,
 } from "../types";
 import { DEFAULT_REMOTE_PROVIDER_REGISTRY_URL } from "./defaults";
+import { parseRefreshView } from "./refreshView";
 
 function hasTauriInternals(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -1043,4 +1046,73 @@ export async function startResizingCurrentWindow(): Promise<void> {
   }
 
   return invoke<void>("start_tray_popup_resizing");
+}
+
+// --- Progressive refresh (RefreshViewV1) ---------------------------------
+// See docs/refresh-pipeline.md §8. `get_refresh_view` is a local, immediate
+// read; `request_refresh` only registers a ticket and answers with the current
+// view; progress arrives through the `refresh-view-updated` event. Every
+// payload is validated by `parseRefreshView` so garbage never reaches the UI.
+
+export type UnlistenFn = () => void;
+
+const fallbackRefreshView: RefreshView = {
+  schemaVersion: 1,
+  sessionId: "browser-preview",
+  contextId: "browser-preview",
+  revision: 1,
+  configPresentationRevision: 1,
+  snapshot: fallbackSnapshot,
+  instances: [
+    {
+      instanceId: "browser-preview",
+      generation: 1,
+      phase: "idle",
+      stale: false,
+      rowIds: ["browser-preview"],
+    },
+  ],
+  rounds: [],
+};
+
+/** `get_refresh_view`: the authoritative view, resolved `null` on an invalid payload. */
+export async function getRefreshView(): Promise<RefreshView | null> {
+  if (!hasTauriInternals()) {
+    return fallbackRefreshView;
+  }
+
+  return parseRefreshView(await invoke<unknown>("get_refresh_view"));
+}
+
+/**
+ * `request_refresh` with a `RefreshRequestScope` as the `scope` argument.
+ * Backend errors (for example `"Provider X was not found"`) reject with the
+ * backend's error string; an invalid result resolves `null`.
+ */
+export async function requestRefresh(
+  scope: RefreshRequestScope,
+): Promise<RefreshView | null> {
+  if (!hasTauriInternals()) {
+    void scope;
+    return fallbackRefreshView;
+  }
+
+  return parseRefreshView(await invoke<unknown>("request_refresh", { scope }));
+}
+
+/** Subscribes to `refresh-view-updated`; malformed payloads are dropped. */
+export async function listenRefreshViewUpdated(
+  onView: (view: RefreshView) => void,
+): Promise<UnlistenFn> {
+  if (!hasTauriInternals()) {
+    void onView;
+    return () => undefined;
+  }
+
+  return listen<unknown>("refresh-view-updated", (event) => {
+    const view = parseRefreshView(event.payload);
+    if (view !== null) {
+      onView(view);
+    }
+  });
 }

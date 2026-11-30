@@ -157,6 +157,90 @@ export function instanceById(view: RefreshView, instanceId: string): RefreshInst
   return view.instances.find((instance) => instance.instanceId === instanceId);
 }
 
+/** Origin of a view handed to `reduceRefreshViewRead`. */
+export type RefreshViewReadSource = "initial" | "revalidate" | "legacy";
+
+/**
+ * Verdict of reducing one envelope against the current view:
+ *
+ * - `applied`: same session/context, strictly newer revision → the incoming object wins.
+ * - `switched`: an authoritative read from another session/context → the incoming object wins.
+ * - `unchanged`: same revision → the current object is kept (structural sharing).
+ * - `stale`: same session/context, older revision → ignored (late delivery).
+ * - `foreign`: another session/context without authority → ignored.
+ */
+export type RefreshViewOutcome = "applied" | "switched" | "unchanged" | "stale" | "foreign";
+
+export interface RefreshViewReduction {
+  /** The view to keep next: the incoming object when `changed`, otherwise the previous one. */
+  view: RefreshView | null;
+  outcome: RefreshViewOutcome;
+  /** True only when `view` is a different object than the current one. */
+  changed: boolean;
+}
+
+/**
+ * Reducer for `refresh-view-updated` events. Within the same session/context
+ * only a strictly greater revision is applied; an equal revision keeps the
+ * current object (idempotent), an older one is dropped, and a foreign
+ * session/context is reported so the caller can schedule an authoritative
+ * read instead of switching identity from an event.
+ */
+export function reduceRefreshViewEvent(
+  current: RefreshView | null,
+  incoming: RefreshView,
+): RefreshViewReduction {
+  if (current === null || isRefreshViewNewer(incoming, current)) {
+    return { view: incoming, outcome: "applied", changed: true };
+  }
+
+  if (!sameRefreshIdentity(incoming, current)) {
+    return { view: current, outcome: "foreign", changed: false };
+  }
+
+  if (incoming.revision < current.revision) {
+    return { view: current, outcome: "stale", changed: false };
+  }
+
+  return { view: current, outcome: "unchanged", changed: false };
+}
+
+/**
+ * Reducer for views returned by reads (`get_refresh_view`,
+ * `request_refresh`). A read is authoritative: it may switch the
+ * session/context, and a higher revision is applied like an event. A read of
+ * the same identity that resolves with an older revision than the current
+ * state is a late read that lost the race against an event and is ignored;
+ * an equal revision keeps the current object. A `legacy` value (legacy command
+ * return or `snapshot-refreshed`) is never authoritative, so it can only
+ * advance the current session/context exactly like an event.
+ */
+export function reduceRefreshViewRead(
+  current: RefreshView | null,
+  read: RefreshView,
+  source: RefreshViewReadSource,
+): RefreshViewReduction {
+  if (current === null) {
+    return { view: read, outcome: "applied", changed: true };
+  }
+
+  if (!sameRefreshIdentity(read, current)) {
+    return source === "legacy"
+      ? { view: current, outcome: "foreign", changed: false }
+      : { view: read, outcome: "switched", changed: true };
+  }
+
+  if (read.revision > current.revision) {
+    return { view: read, outcome: "applied", changed: true };
+  }
+
+  if (read.revision < current.revision) {
+    return { view: current, outcome: "stale", changed: false };
+  }
+
+  return { view: current, outcome: "unchanged", changed: false };
+}
+
 /** True while any round still has targets that have not reached a terminal state. */
 export function isRefreshActive(view: RefreshView): boolean {
   return view.rounds.some((round) => round.terminal < round.total);
