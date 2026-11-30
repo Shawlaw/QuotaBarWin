@@ -436,7 +436,7 @@ function renamedConfig(): AppConfig {
   };
 }
 
-/** Cards the tray draws per step: rows in snapshot order, plus a placeholder for every row-less instance that is queued/running. */
+/** Cards the tray draws per step: rows in snapshot order, plus a placeholder for every row-less instance (any phase). */
 const TRAY_CARD_ORDER: Record<string, string[]> = {
   "01": ["fixture-a", "fixture-b", "fixture-c", "fixture-d"],
   "02": ["fixture-a", "fixture-b", "fixture-c", "fixture-d"],
@@ -446,9 +446,9 @@ const TRAY_CARD_ORDER: Record<string, string[]> = {
   // Re-projected: B first, A still running on its row.
   "07": ["fixture-b", "fixture-a", "fixture-c", "fixture-d"],
   "08": ["fixture-b", "fixture-a", "fixture-c", "fixture-d"],
-  // A is idle without a row (its old worker is still running): the tray hides
-  // such a card rather than drawing a placeholder.
-  "09": ["fixture-b", "fixture-c", "fixture-d"],
+  // A's rows were dropped (identity change) while its old worker is still
+  // running: the tray draws a "—" placeholder like the main window does.
+  "09": ["fixture-b", "fixture-a", "fixture-c", "fixture-d"],
   // A is queued/running again: a "—" placeholder between B and C.
   "10": ["fixture-b", "fixture-a", "fixture-c", "fixture-d"],
   "11": ["fixture-b", "fixture-a", "fixture-c", "fixture-d"],
@@ -616,11 +616,13 @@ test("live_tray_popup_renders_the_recorded_envelopes_step_by_step", async () => 
   const refreshedAt08 = metaText();
   expect(refreshedAt08).not.toBe(refreshedAt05);
 
-  // 09: A's identity changed: no row, idle → the tray hides A's card while
-  // round 3 is still open.
+  // 09: A's identity changed: no row, idle → the tray draws a "—" placeholder
+  // (like the main window) and never the old account's numbers, while round 3
+  // is still open.
   await harness.emit(step("09").view);
   expectTrayMatches(step("09"), container);
-  expect(screen.queryByTestId("tray-popup-provider-fixture-a")).not.toBeInTheDocument();
+  expect(card("fixture-a")).toHaveTextContent("—");
+  expect(within(card("fixture-a")).queryByText("25% remaining")).not.toBeInTheDocument();
   expect(screen.getByTestId("tray-popup")).toHaveAttribute("data-refresh-active", "true");
   expect(metaText()).toBe(refreshedAt08);
 

@@ -877,4 +877,54 @@ console.log(JSON.stringify({
             .expect_err("missing provider must fail");
         assert_eq!(error, "Provider does-not-exist was not found");
     }
+
+    /// A managed-secret write invalidates the instance AND re-requests it right
+    /// away: the card never sits on "—" until the next scheduler tick.
+    #[test]
+    fn credential_change_drops_the_old_rows_and_refreshes_the_instance_at_once() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let path = config_path(&temp);
+        let provider = remote_provider(&temp, "remote-a", "Remote A", true, 28.0);
+        std::fs::write(
+            provider_file(&temp, "remote-a", "provider.cjs"),
+            r#"
+const fs = require("node:fs");
+const path = require("node:path");
+const starts = path.join(__dirname, "started.txt");
+const count = (fs.existsSync(starts) ? fs.readFileSync(starts, "utf8").trim().split("\n").length : 0) + 1;
+fs.appendFileSync(starts, count + "\n");
+console.log(JSON.stringify({status:"ok",updatedAt:null,windows:[{id:"weekly",label:"Weekly",usedPercent:28 + count,confidence:"exact"}]}));
+"#,
+        )
+        .expect("write counting provider");
+        save_config(&path, &test_config(vec![provider]));
+
+        build_app_snapshot_from_config_path(&path).expect("initial snapshot");
+        let before = refresh_runtime::read_view(&path).expect("view");
+        assert_eq!(before.snapshot.as_ref().map(|s| s.providers[0].windows[0].used_percent), Some(Some(29.0)));
+
+        refresh_runtime::credentials_changed(&path, "remote-a");
+
+        // The new generation runs on its own (no explicit request) and the
+        // view settles on the new account's value.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut settled = None;
+        while Instant::now() < deadline {
+            let view = refresh_runtime::read_view(&path).expect("view");
+            let instance = view.instances.iter().find(|i| i.instance_id == "remote-a").expect("instance");
+            if instance.generation == 2 && instance.outcome == Some(crate::refresh_types::TerminalOutcome::Accepted) {
+                settled = Some(view);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let settled = settled.expect("generation 2 accepted without a scheduler tick");
+        assert_eq!(
+            settled.snapshot.as_ref().map(|s| s.providers[0].windows[0].used_percent),
+            Some(Some(30.0))
+        );
+        let starts = std::fs::read_to_string(provider_file(&temp, "remote-a", "started.txt"))
+            .expect("started file");
+        assert_eq!(starts.trim().split('\n').count(), 2, "exactly one run per generation");
+    }
 }

@@ -245,10 +245,21 @@ pub fn config_changed(config_path: &Path) {
     coordinator().config_changed(config_path);
 }
 
-/// A managed secret of `instance_id` was written.
+/// A managed secret of `instance_id` was written. The store invalidates the
+/// instance's generation (its rows are dropped at once), and the instance is
+/// re-requested right away — otherwise its card would stay unknown until the
+/// next scheduler tick. Joins an active round for that instance.
 pub fn credentials_changed(config_path: &Path, instance_id: &str) {
-    coordinator()
-        .credentials_changed(config_path, instance_id);
+    let coordinator = coordinator();
+    coordinator.credentials_changed(config_path, instance_id);
+    match coordinator.request(
+        config_path,
+        RequestScope::Single(instance_id.to_string()),
+        RefreshReason::Manual,
+    ) {
+        Ok(_) => {}
+        Err(error) => eprintln!("Refresh after a credential change was not scheduled: {error}"),
+    }
 }
 
 /// Application shutdown: stop accepting work, wake waiters, drain the writer

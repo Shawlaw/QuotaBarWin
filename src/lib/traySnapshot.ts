@@ -261,10 +261,11 @@ function shareIdentity(
  *
  * - Rows of the snapshot become cards; a row without windows draws a "—"
  *   placeholder instead of values.
- * - An instance that has no row yet is added as a placeholder card while it
- *   is queued/running (first fetch) or ended in an error without cache, so
- *   neither case can look like 0% or like permanent loading. Idle instances
- *   without a row (never refreshed, disabled, superseded) stay hidden.
+ * - An instance that has no row is drawn as a placeholder card whatever its
+ *   phase (idle after an identity change, queued/running on a first fetch,
+ *   or ended in an error without cache): the UI contract says an instance
+ *   without data shows unknown ("—"), never 0%, never a permanent loading
+ *   state, and never a hidden card that the main window still shows.
  * - `previous` restores the identity of unchanged rows: IPC deserialization
  *   yields fresh objects per event, and this is what lets a memoized card
  *   skip re-rendering when only another Provider committed.
@@ -298,9 +299,6 @@ export function projectTrayEntries(
       continue;
     }
     const failed = instance.outcome !== undefined && ERROR_OUTCOMES.includes(instance.outcome);
-    if (instance.phase === "idle" && !failed) {
-      continue;
-    }
     placeholders.push({ instanceId: instance.instanceId, index: orderOf(instance.instanceId), failed });
   }
   placeholders.sort((left, right) => left.index - right.index);

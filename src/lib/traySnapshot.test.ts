@@ -246,7 +246,11 @@ test("project_marks_a_failed_instance_without_rows_as_an_error_not_as_loading", 
   expect(placeholder.provider.status).toBe("error");
 });
 
-test("project_hides_idle_instances_without_rows_and_tray_hidden_providers", () => {
+test("project_draws_idle_instances_without_rows_as_placeholders_but_hides_tray_hidden_providers", () => {
+  // An enabled instance whose rows were dropped (identity change) or that
+  // was never fetched shows "—" whatever its phase: the main window does the
+  // same, so both windows agree on one revision (UI contract: unknown, never
+  // 0%, never hidden).
   const idle: RefreshView = {
     ...revision7,
     instances: revision7.instances.map((instance) =>
@@ -255,11 +259,9 @@ test("project_hides_idle_instances_without_rows_and_tray_hidden_providers", () =
         : instance,
     ),
   };
-  expect(projectTrayEntries(idle, fixtureConfig).map((entry) => entry.provider.id)).toEqual([
-    "fixture-b",
-    "fixture-c",
-    "fixture-d",
-  ]);
+  const entries = projectTrayEntries(idle, fixtureConfig);
+  expect(entries.map((entry) => entry.provider.id)).toEqual(["fixture-a", "fixture-b", "fixture-c", "fixture-d"]);
+  expect(entries[0].pending).toBe(true);
 
   const hidden = configWith(
     remoteProvider("fixture-a", "Fixture A", { showInTray: false }),
