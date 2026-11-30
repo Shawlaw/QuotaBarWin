@@ -87,6 +87,9 @@ pub trait SnapshotWriter: Send + Sync {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Transition {
     pub context_key: String,
+    /// Config file of the context, so the recorder can read the notification
+    /// settings that are current at detection time.
+    pub config_path: PathBuf,
     pub instance_id: String,
     pub generation: u64,
     pub outcome: TerminalOutcome,
