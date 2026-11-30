@@ -34,6 +34,8 @@ export type I18nCatalog = {
     showingCachedDataPrefix: string;
     refresh: string;
     refreshing: string;
+    queued: string;
+    cachedData: string;
     noQuotaWindows: string;
     noResetTime: string;
     progressUnavailable: string;
@@ -580,6 +582,8 @@ export const en: I18nCatalog = {
     showingCachedDataPrefix: "Showing cached data · ",
     refresh: "Refresh",
     refreshing: "Refreshing",
+    queued: "Queued",
+    cachedData: "Cached data",
     noQuotaWindows: "No quota windows reported yet.",
     noResetTime: "No reset time",
     progressUnavailable: "Progress unavailable",
@@ -1224,6 +1228,8 @@ export const zhCN: I18nCatalog = {
     showingCachedDataPrefix: "正在显示缓存数据 · ",
     refresh: "刷新",
     refreshing: "刷新中",
+    queued: "排队中",
+    cachedData: "上次数据",
     noQuotaWindows: "尚未报告额度窗口。",
     noResetTime: "无重置时间",
     progressUnavailable: "进度不可用",

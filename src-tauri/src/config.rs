@@ -1556,6 +1556,25 @@ pub fn save_config_to_path(path: &Path, config: &AppConfig) -> Result<(), String
     write_config_atomically(path, config)
 }
 
+/// Read-only view of the on-disk config while holding the config write lock.
+///
+/// This is the linearization point between config writers and refresh commits
+/// (`docs/refresh-pipeline.md` §3, §6): a commit validates the instance it is
+/// about to merge against exactly the config that is current at this moment,
+/// and no writer can interleave between the check and the merge. Like
+/// `load_config_forUpdate` it never creates or migrates, so it must not be
+/// called with a closure that takes the config write lock.
+pub(crate) fn with_config_read_lock<T>(
+    path: &Path,
+    read: impl FnOnce(&AppConfig) -> T,
+) -> Result<T, String> {
+    let _guard = config_write_mutex()
+        .lock()
+        .map_err(|_| "Config write lock poisoned".to_string())?;
+    let config = load_config_for_update(path)?;
+    Ok(read(&config))
+}
+
 /// Read-only load used inside a config transaction.
 ///
 /// Deliberately does not migrate/create: a transaction must not recursively
@@ -2066,7 +2085,10 @@ type ProviderRefreshSignature<'a> = (
 /// flags), bookkeeping timestamps, setup state, and the update schedule are
 /// deliberately absent: changing them must re-project existing data, not rerun
 /// Providers.
-fn provider_refresh_signature(provider: &ProviderConfig) -> ProviderRefreshSignature<'_> {
+///
+/// Also the input of the per-instance refresh generation (`docs/refresh-pipeline.md`
+/// §3): a change to any of these fields invalidates in-flight results.
+pub(crate) fn provider_refresh_signature(provider: &ProviderConfig) -> ProviderRefreshSignature<'_> {
     let ProviderConfig::Remote {
         version,
         manifest_url,
@@ -2098,8 +2120,10 @@ fn provider_refresh_signature(provider: &ProviderConfig) -> ProviderRefreshSigna
 /// configuration hid.
 ///
 /// Hidden windows are dropped when a Provider runs, so restoring one needs
-/// fresh data. Reordering, hiding, and label edits do not.
-fn visible_windows_expanded(previous: &ProviderConfig, next: &ProviderConfig) -> bool {
+/// fresh data. Reordering, hiding, and label edits do not. Also used by the
+/// refresh store to decide that an in-flight result is stale
+/// (`docs/refresh-pipeline.md` §3).
+pub(crate) fn visible_windows_expanded(previous: &ProviderConfig, next: &ProviderConfig) -> bool {
     let ProviderConfig::Remote {
         visible_window_ids: previous_ids,
         ..

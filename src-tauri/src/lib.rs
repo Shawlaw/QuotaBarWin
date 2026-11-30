@@ -23,6 +23,7 @@ mod productization;
 mod provider_bootstrap;
 mod provider_cache_generation;
 mod provider_error;
+mod provider_execution;
 mod provider_op_lock;
 mod provider_secret_commands;
 mod provider_setup;
@@ -30,12 +31,19 @@ mod proxy;
 mod quota;
 mod quota_events;
 mod redact;
+mod refresh_coordinator;
+mod refresh_durability;
 mod refresh_scheduler;
+mod refresh_seams;
+#[cfg(test)]
+mod refresh_test_support;
+mod refresh_types;
 mod remote_provider;
 mod remote_provider_commands;
 mod remote_provider_runner;
 mod secret_clipboard;
 mod secret_encryption;
+mod snapshot_store;
 mod tray;
 
 use tauri::{Emitter, Manager};
