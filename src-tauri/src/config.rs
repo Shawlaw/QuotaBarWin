@@ -2120,8 +2120,10 @@ pub(crate) fn provider_refresh_signature(provider: &ProviderConfig) -> ProviderR
 /// configuration hid.
 ///
 /// Hidden windows are dropped when a Provider runs, so restoring one needs
-/// fresh data. Reordering, hiding, and label edits do not.
-fn visible_windows_expanded(previous: &ProviderConfig, next: &ProviderConfig) -> bool {
+/// fresh data. Reordering, hiding, and label edits do not. Also used by the
+/// refresh store to decide that an in-flight result is stale
+/// (`docs/refresh-pipeline.md` §3).
+pub(crate) fn visible_windows_expanded(previous: &ProviderConfig, next: &ProviderConfig) -> bool {
     let ProviderConfig::Remote {
         visible_window_ids: previous_ids,
         ..
