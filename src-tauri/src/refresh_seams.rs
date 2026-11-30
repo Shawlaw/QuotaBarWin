@@ -11,10 +11,10 @@ use std::{
     time::Instant,
 };
 
-use crate::config::ProviderConfig;
+use crate::config::{AppConfig, ProviderConfig};
 use crate::proxy::ProxyConfig;
 use crate::quota::{AppSnapshot, ProviderSnapshot};
-use crate::refresh_types::TerminalOutcome;
+use crate::refresh_types::{InstancePhase, RefreshView, TerminalOutcome};
 
 /// Frozen read-only copy of everything a worker needs for one instance run.
 ///
@@ -95,12 +95,6 @@ pub struct Transition {
     pub revision: u64,
 }
 
-/// Records transitions in commit order (history append + notification
-/// dispatch happen behind this seam).
-pub trait EventSink: Send + Sync {
-    fn record(&self, transition: &Transition);
-}
-
 /// Time source of the pipeline: wall-clock RFC 3339 stamps for the view and a
 /// monotonic clock for local durations.
 pub trait RefreshClock: Send + Sync {
@@ -119,4 +113,113 @@ impl RefreshClock for SystemClock {
     fn monotonic(&self) -> Instant {
         Instant::now()
     }
+}
+
+/// Records transitions in commit order (history append + notification
+/// dispatch happen behind this seam).
+pub trait EventSink: Send + Sync {
+    fn record(&self, transition: &Transition);
+
+    /// Blocks until every transition up to `min_revision` has been recorded
+    /// (history persisted). Synchronous sinks use the default no-op.
+    fn flush(&self, _context_key: &str, _min_revision: u64) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Publishes the authoritative view to the UI (`refresh-view-updated`).
+pub trait ViewPublisher: Send + Sync {
+    fn publish(&self, view: RefreshView);
+}
+
+/// Reads the legacy on-disk snapshot cache (`last_snapshot.quotaBarWin.json`)
+/// without taking any lock that a refresh holds.
+pub trait LegacyCacheReader: Send + Sync {
+    /// `None` when the file is missing or unreadable; never waits for network.
+    fn read(&self, config_path: &Path) -> Option<AppSnapshot>;
+    /// Change stamp of the disk file (`(len, mtime_nanos)`); `None` when absent.
+    fn stamp(&self, config_path: &Path) -> Option<(u64, u128)>;
+}
+
+/// One finished flight as seen by the store.
+#[derive(Debug, Clone)]
+pub struct FlightCommit {
+    pub instance_id: String,
+    pub generation: u64,
+    pub flight_id: u64,
+    /// The complete output group after retry + stabilization, or the reason
+    /// no group was produced (`RunFailure` → `internal-error`).
+    pub result: Result<Vec<ProviderSnapshot>, RunFailure>,
+}
+
+/// Why a finished flight was not committed (§3 commit validation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RejectReason {
+    /// The instance's generation moved on (config/credentials/plugin changed).
+    Superseded,
+    /// The instance is disabled in the config read at commit time.
+    Disabled,
+    /// The instance no longer exists in the config read at commit time.
+    Deleted,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CommitResult {
+    Committed(Transition),
+    Rejected(RejectReason),
+}
+
+/// Outcome of applying a config to the store (§3).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ConfigSync {
+    /// `(instance id, new generation)` for every instance whose generation
+    /// moved, in config order.
+    pub bumped: Vec<(String, u64)>,
+    /// True when rows, instance state or presentation revision changed, i.e.
+    /// a new view must be published.
+    pub changed: bool,
+}
+
+/// Authoritative per-context state behind the coordinator (implemented by
+/// `snapshot_store::SnapshotStore`; `docs/refresh-pipeline.md` §2, §3, §5).
+///
+/// Every method is synchronous and never performs network I/O. The
+/// coordinator calls them under its short state lock (or the commit lock).
+pub trait RefreshStore: Send {
+    /// Applies `config`: creates generation entries, bumps generations whose
+    /// signature changed (identity-set change drops the instance's rows,
+    /// proxy/timeout-only change marks them stale), drops rows of
+    /// deleted/disabled instances, and advances the presentation revision
+    /// when presentation-relevant fields changed.
+    fn sync_config(&mut self, config: &AppConfig) -> ConfigSync;
+    /// Explicit bump for an instance whose managed credentials were written
+    /// (treated as an identity-set change). Returns false for unknown ids.
+    fn bump_generation(&mut self, config: &AppConfig, instance_id: &str) -> bool;
+    fn generation_of(&self, instance_id: &str) -> Option<u64>;
+    /// The instance's last accepted group (same generation only).
+    fn previous_group(&self, instance_id: &str) -> Vec<ProviderSnapshot>;
+    /// Updates phase/flight for the UI; returns false for unknown instances.
+    fn set_phase(&mut self, instance_id: &str, phase: InstancePhase, flight_id: Option<u64>) -> bool;
+    /// Validates the flight against `config` (existence, enabled, unchanged
+    /// generation), merges the group per §2 and assigns the next revision on
+    /// success. Updates `lastAttemptAt`/`lastSuccessAt`/`outcome`/`stale`.
+    fn commit(&mut self, config: &AppConfig, commit: &FlightCommit) -> CommitResult;
+    /// Adopts a legacy snapshot (cold start or external-process disk update):
+    /// rows are attributed by exact id and only for instances whose
+    /// generation never advanced in this process.
+    fn load_legacy(&mut self, config: &AppConfig, snapshot: AppSnapshot);
+    /// A ticket finished: moves the legacy `refreshedAt` to `now`.
+    fn mark_round_finished(&mut self, now: &str);
+    fn has_data(&self) -> bool;
+    fn revision(&self) -> u64;
+    /// Legacy snapshot projected with `config`; `None` before any data exists.
+    fn project(&self, config: &AppConfig) -> Option<AppSnapshot>;
+    /// Full envelope for the UI.
+    fn view(
+        &self,
+        config: &AppConfig,
+        session_id: &str,
+        context_id: &str,
+        rounds: Vec<crate::refresh_types::RefreshRound>,
+    ) -> RefreshView;
 }
