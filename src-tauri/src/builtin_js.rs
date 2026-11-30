@@ -1041,4 +1041,53 @@ mod tests {
         assert!(error.contains("timed out"), "{error}");
         assert!(error.contains(&address.ip().to_string()), "{error}");
     }
+
+    /// §10 runtime isolation: each call builds its own engine, so two
+    /// executions on parallel threads keep their environment, metadata and
+    /// results to themselves. (rquickjs without the `parallel` feature only
+    /// forbids moving one runtime across threads.)
+    #[test]
+    fn parallel_executions_keep_environment_and_results_isolated() {
+        let manifest = manifest(&["env:API_TOKEN"]);
+        let source = r#"
+            function main(qb) {
+              const started = Date.now();
+              while (Date.now() - started < 150) {}
+              return { id: qb.meta.providerId, token: qb.env.get('API_TOKEN') };
+            }
+        "#;
+        let run = |provider_id: &'static str, token: &'static str| {
+            let env = HashMap::from([("API_TOKEN".to_string(), token.to_string())]);
+            run_builtin_js_provider(BuiltinJsRun {
+                provider_id,
+                provider_name: provider_id,
+                manifest: &manifest,
+                source,
+                env: &env,
+                sensitive_values: &[token.to_string()],
+                timeout: Duration::from_secs(5),
+                proxy_url: None,
+                log: None,
+            })
+            .expect("parallel builtin-js result")
+        };
+        let (first, second) = thread::scope(|scope| {
+            let first = scope.spawn(|| run("parallel-a", "token-for-a-only"));
+            let second = scope.spawn(|| run("parallel-b", "token-for-b-only"));
+            (
+                first.join().expect("first thread"),
+                second.join().expect("second thread"),
+            )
+        });
+
+        for (result, (provider_id, token)) in [
+            (&first, ("parallel-a", "token-for-a-only")),
+            (&second, ("parallel-b", "token-for-b-only")),
+        ] {
+            let value: serde_json::Value = serde_json::from_str(&result.json).expect("JSON result");
+            assert_eq!(value["id"], provider_id);
+            assert_eq!(value["token"], token, "no cross-talk between engines");
+        }
+        assert_ne!(first.json, second.json);
+    }
 }

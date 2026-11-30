@@ -2,7 +2,8 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     io::{BufRead, BufReader, Read},
     path::Path,
-    process::{ChildStderr, ChildStdout, Command, Stdio},
+    process::{Child, ChildStderr, Command, Stdio},
+    sync::mpsc::{self, Receiver, RecvTimeoutError},
     thread,
     time::{Duration, Instant},
 };
@@ -29,6 +30,17 @@ use crate::{
 };
 
 const MAX_CAPTURED_STDERR_BYTES: usize = 16 * 1024;
+/// Upper bound of stdout read from one Provider process (§10: the worker must
+/// always return). Past the limit the pipe is released and the run fails
+/// without parsing, classified non-retryable like a parse failure.
+const MAX_CAPTURED_STDOUT_BYTES: usize = 16 * 1024 * 1024;
+/// Upper bound of stderr read (and forwarded to the log) from one process.
+const MAX_READ_STDERR_BYTES: usize = 1024 * 1024;
+/// How long the pipe readers may take to reach EOF once the process tree has
+/// been torn down. On expiry the run returns anyway; nothing waits forever.
+const READER_JOIN_TIMEOUT: Duration = Duration::from_secs(5);
+const STDOUT_EXCEEDED_MESSAGE: &str =
+    "Remote provider stdout exceeded the 16777216 byte capture limit";
 
 #[derive(Debug, Clone)]
 struct RemoteCommandSpec {
@@ -40,6 +52,9 @@ struct RemoteCommandSpec {
     sensitive_values: Vec<String>,
 }
 
+/// `(text, truncated)`: reading stopped at the cap before EOF when `truncated`.
+type CapturedPipe = (String, bool);
+
 #[derive(Debug, Clone)]
 struct RawCommandResult {
     stdout: String,
@@ -47,6 +62,14 @@ struct RawCommandResult {
     exit_code: Option<i32>,
     duration_ms: u64,
     timed_out: bool,
+    stdout_truncated: bool,
+    stderr_truncated: bool,
+}
+
+/// One pipe reader's result, delivered when it reaches EOF (or the cap).
+enum ReaderOutput {
+    Stdout(Result<CapturedPipe, String>),
+    Stderr(Result<CapturedPipe, String>),
 }
 
 #[derive(Debug, Clone)]
@@ -555,7 +578,22 @@ fn run_remote_command(
             command.timeout_ms
         ),
     );
-    match execute_command(id, command, log) {
+    let executed = execute_command(id, command, log);
+    // Past the stderr read cap the rest of the pipe was discarded; the
+    // captured tail (if any) is still in diagnostics.
+    if let Ok(result) = &executed {
+        if result.stderr_truncated {
+            log_provider(
+                log,
+                LogLevel::Warn,
+                id,
+                &format!(
+                    "remote command stderr exceeded capture limit limitBytes={MAX_READ_STDERR_BYTES}; remaining stderr discarded"
+                ),
+            );
+        }
+    }
+    match executed {
         Ok(result) if result.timed_out => {
             log_provider(
                 log,
@@ -574,6 +612,30 @@ fn run_remote_command(
                 id,
                 name,
                 "Remote provider timed out",
+                Some(result),
+                Some(&command.executable),
+            )]
+        }
+        // Past the stdout cap nothing is parsed: the result is deterministic
+        // for this script, so a retry cannot help (non-retryable, like a
+        // parse failure).
+        Ok(result) if result.stdout_truncated => {
+            log_provider(
+                log,
+                LogLevel::Error,
+                id,
+                &format!(
+                    "remote command stdout exceeded capture limit limitBytes={} durationMs={} exitCode={:?} stderrBytes={}",
+                    MAX_CAPTURED_STDOUT_BYTES,
+                    result.duration_ms,
+                    result.exit_code,
+                    result.stderr.len()
+                ),
+            );
+            vec![error_provider(
+                id,
+                name,
+                STDOUT_EXCEEDED_MESSAGE,
                 Some(result),
                 Some(&command.executable),
             )]
@@ -662,6 +724,10 @@ fn execute_command(
     }
 
     let mut child = process.spawn().map_err(|error| error.to_string())?;
+    // Attach the tree to a kill-on-close job right after spawn so a timeout
+    // (and the normal-exit cleanup below) also reaches grandchildren; the
+    // fallback for a host that refuses the assignment is `taskkill /T`.
+    let process_tree = ProcessTree::attach(&child);
     let timeout = Duration::from_millis(command.timeout_ms.max(1));
     let stdout = child
         .stdout
@@ -671,17 +737,22 @@ fn execute_command(
         .stderr
         .take()
         .ok_or_else(|| "Failed to capture remote provider stderr".to_string())?;
-    let stdout_handle = thread::spawn(move || read_child_stdout(stdout));
+    let (reader_tx, reader_rx) = mpsc::channel::<ReaderOutput>();
+    let stdout_sender = reader_tx.clone();
+    thread::spawn(move || {
+        let _ = stdout_sender.send(ReaderOutput::Stdout(read_child_stdout(stdout)));
+    });
     let provider_id_for_stderr = provider_id.to_string();
     let log_for_stderr = log.cloned();
     let sensitive_values_for_stderr = command.sensitive_values.clone();
-    let stderr_handle = thread::spawn(move || {
-        read_child_stderr(
+    thread::spawn(move || {
+        let output = read_child_stderr(
             stderr,
             &provider_id_for_stderr,
             log_for_stderr,
             sensitive_values_for_stderr,
-        )
+        );
+        let _ = reader_tx.send(ReaderOutput::Stderr(output));
     });
 
     let (status, timed_out) = loop {
@@ -690,6 +761,7 @@ fn execute_command(
         }
 
         if started.elapsed() >= timeout {
+            terminate_process_tree(process_tree.as_ref(), child.id());
             let _ = child.kill();
             let status = child.wait().map_err(|error| error.to_string())?;
             break (status, true);
@@ -697,28 +769,75 @@ fn execute_command(
 
         thread::sleep(Duration::from_millis(10));
     };
-    let stdout = stdout_handle
-        .join()
-        .map_err(|_| "Failed to join remote provider stdout reader".to_string())??;
-    let stderr = stderr_handle
-        .join()
-        .map_err(|_| "Failed to join remote provider stderr reader".to_string())??;
+    // Whether the process exited on its own or was torn down, nothing it
+    // spawned may keep the pipes open: closing the kill-on-close job takes
+    // the rest of the tree with it. (Without a job the readers are simply
+    // abandoned at the deadline below.)
+    drop(process_tree);
+    let (stdout, stderr) = collect_reader_output(&reader_rx, Instant::now() + READER_JOIN_TIMEOUT)?;
 
     Ok(RawCommandResult {
-        stdout,
-        stderr,
+        stdout: stdout.0,
+        stderr: stderr.0,
         exit_code: status.code(),
         duration_ms: started.elapsed().as_millis() as u64,
         timed_out,
+        stdout_truncated: stdout.1,
+        stderr_truncated: stderr.1,
     })
 }
 
-fn read_child_stdout(stdout: ChildStdout) -> Result<String, String> {
+/// Waits (bounded) for both pipe readers, then returns their output. A reader
+/// that has not finished by `deadline` contributes an empty capture; a reader
+/// error (for example non-UTF-8 stdout) is propagated as before.
+fn collect_reader_output(
+    receiver: &Receiver<ReaderOutput>,
+    deadline: Instant,
+) -> Result<(CapturedPipe, CapturedPipe), String> {
+    let mut stdout: Option<Result<CapturedPipe, String>> = None;
+    let mut stderr: Option<Result<CapturedPipe, String>> = None;
+    while stdout.is_none() || stderr.is_none() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match receiver.recv_timeout(remaining) {
+            Ok(ReaderOutput::Stdout(result)) => stdout = Some(result),
+            Ok(ReaderOutput::Stderr(result)) => stderr = Some(result),
+            Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => break,
+        }
+        if let Some(Err(error)) = &stdout {
+            return Err(error.clone());
+        }
+        if let Some(Err(error)) = &stderr {
+            return Err(error.clone());
+        }
+    }
+    let stdout = stdout.unwrap_or_else(|| Ok((String::new(), true)))?;
+    let stderr = stderr.unwrap_or_else(|| Ok((String::new(), true)))?;
+    Ok((stdout, stderr))
+}
+
+/// Reads stdout strictly as UTF-8, at most `MAX_CAPTURED_STDOUT_BYTES`; past
+/// the cap reading stops (the pipe is released) and the result is flagged
+/// truncated on a character boundary.
+fn read_child_stdout(stdout: impl Read) -> Result<CapturedPipe, String> {
+    let mut reader = BufReader::new(stdout.take(MAX_CAPTURED_STDOUT_BYTES as u64 + 1));
     let mut output = String::new();
-    BufReader::new(stdout)
+    reader
         .read_to_string(&mut output)
         .map_err(|error| error.to_string())?;
-    Ok(output)
+    if output.len() <= MAX_CAPTURED_STDOUT_BYTES {
+        return Ok((output, false));
+    }
+    let mut bytes = output.into_bytes();
+    bytes.truncate(MAX_CAPTURED_STDOUT_BYTES);
+    if let Err(error) = std::str::from_utf8(&bytes) {
+        bytes.truncate(error.valid_up_to());
+    }
+    let output = String::from_utf8(bytes)
+        .map_err(|_| "stream did not contain valid UTF-8".to_string())?;
+    Ok((output, true))
 }
 
 fn read_child_stderr(
@@ -726,9 +845,9 @@ fn read_child_stderr(
     provider_id: &str,
     log: Option<LogSink>,
     sensitive_values: Vec<String>,
-) -> Result<String, String> {
+) -> Result<CapturedPipe, String> {
+    let mut reader = BufReader::new(stderr.take(MAX_READ_STDERR_BYTES as u64));
     let mut captured = String::new();
-    let mut reader = BufReader::new(stderr);
     let mut line = String::new();
     loop {
         line.clear();
@@ -745,7 +864,8 @@ fn read_child_stderr(
             append_bounded_stderr(&mut captured, &redacted);
         }
     }
-    Ok(captured)
+    let truncated = reader.get_ref().limit() == 0;
+    Ok((captured, truncated))
 }
 
 fn append_bounded_stderr(captured: &mut String, line: &str) {
@@ -1032,6 +1152,118 @@ fn suppress_command_window(command: &mut Command) {
 
 #[cfg(not(windows))]
 fn suppress_command_window(_command: &mut Command) {}
+
+/// Tears down a timed-out process together with everything it spawned: the
+/// kill-on-close job when it could be assigned, otherwise `taskkill /T` on
+/// the still-running direct child.
+fn terminate_process_tree(process_tree: Option<&ProcessTree>, pid: u32) {
+    match process_tree {
+        Some(tree) => tree.terminate(),
+        None => kill_process_tree_with_taskkill(pid),
+    }
+}
+
+/// A Windows job object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` that the
+/// spawned process (and therefore every descendant, which inherits the job
+/// membership) is assigned to. Terminating it, or dropping it, ends the whole
+/// tree, so a grandchild that inherited the stdout/stderr pipes can no longer
+/// keep the reader threads alive.
+///
+/// Assigned right after `spawn` to keep the window in which a child could
+/// spawn outside the job as small as possible. `attach` returns `None` when
+/// the host refuses the assignment (for example a pre-Windows 8 job that
+/// forbids nesting); the caller then falls back to `taskkill`.
+#[cfg(windows)]
+struct ProcessTree {
+    job: windows_sys::Win32::Foundation::HANDLE,
+}
+
+#[cfg(windows)]
+impl ProcessTree {
+    fn attach(child: &Child) -> Option<Self> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+
+        // SAFETY: every call gets the arguments the Win32 API documents; the
+        // job handle is owned here and closed exactly once (Drop).
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return None;
+            }
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let configured = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+                    as *const std::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if configured == 0 {
+                CloseHandle(job);
+                return None;
+            }
+            // The `Child` handle returned by `spawn` carries full access.
+            if AssignProcessToJobObject(job, child.as_raw_handle()) == 0 {
+                // Nothing was assigned, so closing the job kills nothing.
+                CloseHandle(job);
+                return None;
+            }
+            Some(Self { job })
+        }
+    }
+
+    fn terminate(&self) {
+        // SAFETY: the handle is valid until Drop; exit code 1 matches what
+        // `Child::kill` produces for the direct child.
+        unsafe {
+            windows_sys::Win32::System::JobObjects::TerminateJobObject(self.job, 1);
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ProcessTree {
+    fn drop(&mut self) {
+        // SAFETY: owned handle, closed once.
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.job);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn kill_process_tree_with_taskkill(pid: u32) {
+    let mut command = Command::new("taskkill");
+    command.args(["/PID".to_string(), pid.to_string(), "/T".to_string(), "/F".to_string()]);
+    command.stdin(Stdio::null());
+    command.stdout(Stdio::null());
+    command.stderr(Stdio::null());
+    suppress_command_window(&mut command);
+    let _ = command.status();
+}
+
+/// Non-Windows builds have no job objects; the direct child is still killed.
+#[cfg(not(windows))]
+struct ProcessTree;
+
+#[cfg(not(windows))]
+impl ProcessTree {
+    fn attach(_child: &Child) -> Option<Self> {
+        None
+    }
+
+    fn terminate(&self) {}
+}
+
+#[cfg(not(windows))]
+fn kill_process_tree_with_taskkill(_pid: u32) {}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -2355,5 +2587,303 @@ main = (qb) => providerMain({{
             .as_deref()
             .unwrap_or_default()
             .contains("out of date"));
+    }
+
+    // -----------------------------------------------------------------
+    // Process-tree teardown and bounded pipes (§10).
+    // -----------------------------------------------------------------
+
+    /// Waits until the heartbeat file stops growing (three identical samples)
+    /// or `timeout` elapses. `Ok(false)` when it never beat at all.
+    fn wait_for_heartbeat_to_stop(path: &Path, timeout: Duration) -> Result<bool, ()> {
+        let size = || std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+        let mut last = size();
+        if last == 0 {
+            return Err(());
+        }
+        let deadline = Instant::now() + timeout;
+        let mut stable = 0;
+        while stable < 3 {
+            if Instant::now() >= deadline {
+                return Ok(false);
+            }
+            thread::sleep(Duration::from_millis(150));
+            let now = size();
+            if now == last {
+                stable += 1;
+            } else {
+                stable = 0;
+                last = now;
+            }
+        }
+        Ok(true)
+    }
+
+    #[cfg(windows)]
+    fn wait_until_process_exits(pid: u32, timeout: Duration) -> bool {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        let deadline = Instant::now() + timeout;
+        loop {
+            // SAFETY: plain Win32 queries on a pid; the handle is closed again.
+            let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+            if handle.is_null() {
+                return true;
+            }
+            let mut exit_code: u32 = 0;
+            let queried = unsafe { GetExitCodeProcess(handle, &mut exit_code) };
+            unsafe { CloseHandle(handle) };
+            if queried == 0 || exit_code != STILL_ACTIVE as u32 {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn wait_until_process_exits(_pid: u32, _timeout: Duration) -> bool {
+        true
+    }
+
+    #[test]
+    fn timeout_kills_the_whole_process_tree_and_returns() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let pid_path = temp.path().join("grandchild.pid");
+        let heartbeat_path = temp.path().join("heartbeat.txt");
+        // The parent spawns a grandchild that inherits stdout/stderr and
+        // beats every 50 ms, waits for its first beat, then idles forever.
+        let script = format!(
+            r#"
+            const {{ spawn }} = require("node:child_process");
+            const fs = require("node:fs");
+            const heartbeat = process.env.QBWIN_HEARTBEAT;
+            const sleeper = new Int32Array(new SharedArrayBuffer(4));
+            const grandchild = spawn(process.execPath, ["-e",
+              "const fs = require('node:fs'); const beat = () => {{ try {{ fs.appendFileSync(process.env.QBWIN_HEARTBEAT, 'x'); }} catch {{}} }}; beat(); setInterval(beat, 50);"
+            ], {{ stdio: "inherit" }});
+            fs.writeFileSync(process.env.QBWIN_GRANDCHILD_PID, String(grandchild.pid));
+            const deadline = Date.now() + 20000;
+            while (Date.now() < deadline && !(fs.existsSync(heartbeat) && fs.statSync(heartbeat).size > 0)) {{ Atomics.wait(sleeper, 0, 0, 10); }}
+            setInterval(() => {{}}, 1000);
+            "#
+        );
+        let mut command = node_command(&script);
+        command.timeout_ms = 1000;
+        command.env.insert(
+            "QBWIN_GRANDCHILD_PID".to_string(),
+            pid_path.display().to_string(),
+        );
+        command.env.insert(
+            "QBWIN_HEARTBEAT".to_string(),
+            heartbeat_path.display().to_string(),
+        );
+
+        let started = Instant::now();
+        let providers = run_remote_command(
+            "tree-timeout",
+            "Tree Timeout",
+            &command,
+            &RemoteOutputSpec::ProviderSnapshotV1,
+            &HashMap::new(),
+            &[],
+            None,
+        );
+        let elapsed = started.elapsed();
+
+        assert_eq!(providers[0].status, "error");
+        assert_eq!(
+            providers[0].error.as_deref(),
+            Some("Remote provider timed out")
+        );
+        let diagnostics = providers[0].diagnostics.as_ref().expect("diagnostics");
+        assert_eq!(diagnostics.timed_out, Some(true));
+        assert!(
+            elapsed >= Duration::from_millis(1000),
+            "the timeout is honoured: {elapsed:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(10),
+            "the run returns right after the timeout even though a grandchild holds the pipes: {elapsed:?}"
+        );
+
+        let grandchild_pid: u32 = std::fs::read_to_string(&pid_path)
+            .expect("grandchild pid file")
+            .trim()
+            .parse()
+            .expect("numeric pid");
+        // If the tree was alive when the timeout fired, its heartbeat must
+        // stop growing afterwards. (Under extreme load the host may tear the
+        // tree down before node's grandchild ever beat; then only the
+        // process check below applies.)
+        match wait_for_heartbeat_to_stop(&heartbeat_path, Duration::from_secs(5)) {
+            Ok(true) => {}
+            Ok(false) => panic!(
+                "the grandchild kept beating after the timeout: {} bytes",
+                std::fs::metadata(&heartbeat_path).map(|meta| meta.len()).unwrap_or(0)
+            ),
+            Err(()) => eprintln!("grandchild never produced a heartbeat before the kill"),
+        }
+        assert!(
+            wait_until_process_exits(grandchild_pid, Duration::from_secs(5)),
+            "grandchild {grandchild_pid} is still running"
+        );
+    }
+
+    #[test]
+    fn a_grandchild_holding_the_pipes_does_not_block_a_finished_parent() {
+        // Before the kill-on-close job this hung forever: the parent exits 0
+        // but the grandchild keeps the pipes open, so the readers never saw
+        // EOF. Now the rest of the tree is torn down when the parent exits
+        // and the parsed result is returned promptly. (Node keeps a parent
+        // alive while a spawned child handle is refed, hence the explicit
+        // exit once stdout has flushed.)
+        let script = r#"const { spawn } = require("node:child_process"); spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "inherit" }); process.stdout.write(JSON.stringify({windows:[{id:"weekly",label:"Weekly",remainingPercent:50,confidence:"exact"}]}), () => process.exit(0));"#;
+        let mut command = node_command(script);
+        command.timeout_ms = 5000;
+
+        let started = Instant::now();
+        let providers = run_remote_command(
+            "straggler",
+            "Straggler",
+            &command,
+            &RemoteOutputSpec::ProviderSnapshotV1,
+            &HashMap::new(),
+            &[],
+            None,
+        );
+        let elapsed = started.elapsed();
+
+        assert_eq!(providers[0].status, "ok", "{:?}", providers[0].error);
+        assert_eq!(providers[0].windows[0].remaining_percent, Some(50.0));
+        assert_eq!(
+            providers[0].diagnostics.as_ref().and_then(|d| d.timed_out),
+            Some(false),
+            "a clean parent exit is not a timeout"
+        );
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "the run must not wait for the grandchild: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn oversized_stdout_fails_without_hanging() {
+        let script = r#"process.stdout.write("x".repeat(20 * 1024 * 1024)); console.log(JSON.stringify({windows:[]}));"#;
+        let mut command = node_command(script);
+        command.timeout_ms = 10_000;
+
+        let started = Instant::now();
+        let providers = run_remote_command(
+            "oversized",
+            "Oversized",
+            &command,
+            &RemoteOutputSpec::ProviderSnapshotV1,
+            &HashMap::new(),
+            &[],
+            None,
+        );
+        let elapsed = started.elapsed();
+
+        assert_eq!(providers[0].status, "error");
+        assert_eq!(providers[0].windows.len(), 0);
+        assert_eq!(providers[0].error.as_deref(), Some(STDOUT_EXCEEDED_MESSAGE));
+        let diagnostics = providers[0].diagnostics.as_ref().expect("diagnostics");
+        assert_eq!(diagnostics.timed_out, Some(false));
+        assert!(
+            !crate::provider_execution::should_retry_provider_result(&providers),
+            "an oversized stdout is classified non-retryable like a parse failure"
+        );
+        assert!(
+            elapsed < Duration::from_secs(10),
+            "the run ends as soon as the cap is hit: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn oversized_stderr_is_capped_and_the_run_still_completes() {
+        // ~2.4 MiB of short stderr lines: past the 1 MiB read cap the pipe is
+        // released (the script tolerates the broken pipe), the captured
+        // diagnostics stay bounded and the valid stdout still parses.
+        let script = r#"
+        process.stderr.on("error", () => {});
+        process.stderr.write("noisy stderr line\n".repeat(120000));
+        setTimeout(() => { console.log(JSON.stringify({windows:[{id:"weekly",label:"Weekly",remainingPercent:50,confidence:"exact"}]})); }, 300);
+        "#;
+        let mut command = node_command(script);
+        command.timeout_ms = 10_000;
+
+        let started = Instant::now();
+        let providers = run_remote_command(
+            "loud-stderr",
+            "Loud Stderr",
+            &command,
+            &RemoteOutputSpec::ProviderSnapshotV1,
+            &HashMap::new(),
+            &[],
+            None,
+        );
+        let elapsed = started.elapsed();
+
+        assert_eq!(providers[0].status, "ok", "{:?}", providers[0].error);
+        assert_eq!(providers[0].windows.len(), 1);
+        let captured = providers[0]
+            .diagnostics
+            .as_ref()
+            .and_then(|diagnostics| diagnostics.stderr.as_deref())
+            .unwrap_or("");
+        assert!(
+            captured.len() <= MAX_CAPTURED_STDERR_BYTES,
+            "{} bytes captured",
+            captured.len()
+        );
+        assert!(captured.contains("noisy stderr line"), "the stderr tail is kept: {captured:?}");
+        assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
+    }
+
+    #[test]
+    fn read_child_stdout_caps_at_the_limit_on_a_character_boundary() {
+        /// Endless UTF-8 stream: one ASCII byte, then `é` pairs. The odd
+        /// prefix shifts the pairs so the byte cap lands inside a character.
+        struct ShiftedUtf8Stream {
+            offset: usize,
+        }
+        impl Read for ShiftedUtf8Stream {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                for slot in buf.iter_mut() {
+                    *slot = if self.offset == 0 {
+                        b'x'
+                    } else if (self.offset - 1) % 2 == 0 {
+                        0xC3
+                    } else {
+                        0xA9
+                    };
+                    self.offset += 1;
+                }
+                Ok(buf.len())
+            }
+        }
+
+        let (output, truncated) =
+            read_child_stdout(ShiftedUtf8Stream { offset: 0 }).expect("read stdout");
+        assert!(truncated, "the stream never ends, so the cap must hit");
+        assert_eq!(output.len(), MAX_CAPTURED_STDOUT_BYTES - 1);
+        assert!(output.starts_with('x'));
+        assert!(output
+            .chars()
+            .skip(1)
+            .all(|character| character == 'é'));
+
+        let (small, truncated) =
+            read_child_stdout(&b"{\"windows\":[]}"[..]).expect("read stdout");
+        assert_eq!(small, "{\"windows\":[]}");
+        assert!(!truncated);
+
+        let error = read_child_stdout(&[0xC3, 0x28][..]).expect_err("invalid UTF-8");
+        assert_eq!(error, "stream did not contain valid UTF-8");
     }
 }
