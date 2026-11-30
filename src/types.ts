@@ -47,6 +47,65 @@ export type AppSnapshot = {
   refreshedAt: string;
 };
 
+export type RefreshInstancePhase = "idle" | "queued" | "running";
+
+export type RefreshOutcome =
+  | "accepted"
+  | "failed"
+  | "superseded"
+  | "disabled"
+  | "canceled"
+  | "internal-error";
+
+export type RefreshScope = "all" | "provider";
+
+/** Progress state of one provider instance (account/credential boundary). */
+export type RefreshInstance = {
+  instanceId: string;
+  generation: number;
+  phase: RefreshInstancePhase;
+  flightId?: number;
+  lastAttemptAt?: string;
+  lastSuccessAt?: string;
+  outcome?: RefreshOutcome;
+  stale: boolean;
+  rowIds: string[];
+};
+
+export type RefreshRound = {
+  refreshId: number;
+  scope: RefreshScope;
+  targetId?: string;
+  total: number;
+  terminal: number;
+  accepted: number;
+  failed: number;
+  superseded: number;
+  canceled: number;
+  startedAt: string;
+  finishedAt?: string;
+};
+
+/**
+ * RefreshViewV1 envelope: the authoritative view delivered by
+ * `refresh-view-updated`, `get_refresh_view` and `request_refresh`.
+ * Optional fields are omitted (never null) when absent.
+ */
+export type RefreshView = {
+  schemaVersion: 1;
+  sessionId: string;
+  contextId: string;
+  revision: number;
+  snapshot: AppSnapshot | null;
+  instances: RefreshInstance[];
+  rounds: RefreshRound[];
+  configPresentationRevision: number;
+};
+
+export type RefreshRequestScope =
+  | { scope: "all" }
+  | { scope: "provider"; providerId: string };
+
 export type AppConfig = {
   schemaVersion: number;
   refreshIntervalSeconds: number;
