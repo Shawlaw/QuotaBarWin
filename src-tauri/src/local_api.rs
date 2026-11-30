@@ -1319,3 +1319,712 @@ mod tests {
         assert_eq!(listeners[0].token.as_deref(), Some("x"));
     }
 }
+
+// ---------------------------------------------------------------------------
+// T10a: Local Integration API contract against the v1.9.1 baseline goldens
+// (`fixtures/expected/legacy/api-*.json` + `api-*.meta.json`).
+//
+// In-process port of `api-harness.rs.txt`: the real `handle_request` is driven
+// over a loopback listener with an ephemeral port (`RequestState` carries no
+// `AppHandle` under cfg(test); `refresh_response` only flips the in-flight
+// flag). The healthy state is produced by the production refresh pipeline in
+// this process ("the generator's config dir right after a full refresh"). The
+// no-snapshot cases use a config path the process-wide store has never seen,
+// exactly like a fresh app start: `GET /v1/snapshot` serves the in-memory
+// store first. Status and the deterministic headers are compared with the
+// `.meta.json`; bodies are compared byte for byte with the goldens (no
+// trailing newline) after the README normalization. The normalizer mirrors
+// `tests/legacy_cli_golden.rs` (the rules API bodies and the disk cache can
+// contain: R1, R2, R4, R6, R7).
+// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod golden_tests {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        net::TcpStream,
+        path::{Path, PathBuf},
+    };
+
+    const GOLDEN_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/expected/legacy");
+    const CONFIG_FILE_NAME: &str = "config.quotaBarWin.json";
+    const SNAPSHOT_FILE_NAME: &str = "last_snapshot.quotaBarWin.json";
+    /// Fake token for the network-listener case; never appears in any body.
+    const TOKEN: &str = "golden-fake-token-00000000000000000000000000000000";
+    const READ_TIMEOUT: Duration = Duration::from_secs(5);
+
+    fn golden_bytes(name: &str) -> Vec<u8> {
+        std::fs::read(Path::new(GOLDEN_DIR).join(name))
+            .unwrap_or_else(|error| panic!("read golden {name}: {error}"))
+    }
+
+    fn golden_text(name: &str) -> String {
+        String::from_utf8(golden_bytes(name)).expect("golden is UTF-8")
+    }
+
+    /// `api-*.meta.json`: the request and the deterministic response headers.
+    #[derive(serde::Deserialize)]
+    struct ApiMeta {
+        status: u16,
+        method: String,
+        path: String,
+        server: String,
+        #[serde(rename = "contentType")]
+        content_type: String,
+        #[serde(rename = "cacheControl")]
+        cache_control: String,
+    }
+
+    fn api_meta(name: &str) -> ApiMeta {
+        serde_json::from_str(&golden_text(&format!("{name}.meta.json")))
+            .unwrap_or_else(|error| panic!("parse {name}.meta.json: {error}"))
+    }
+
+    // --- Fake Provider state: generate.ps1 phase 1 -----------------------------
+
+    /// The two healthy `node` Providers' cached sources.
+    const SOURCE_A: &str = r#"console.log(JSON.stringify({id:"golden-ok-a",name:"Golden A",status:"ok",updatedAt:null,windows:[{id:"weekly",label:"Weekly",usedPercent:28,confidence:"exact"}]}));"#;
+    const SOURCE_B: &str = r#"console.log(JSON.stringify({id:"golden-ok-b",name:"Golden B",status:"ok",updatedAt:null,windows:[{id:"weekly",label:"Weekly",usedPercent:64,confidence:"exact"}]}));"#;
+
+    /// The flat legacy layout the `quota.rs` test helpers create.
+    fn write_provider_cache(cfg_dir: &Path, id: &str, name: &str, source: &str) {
+        let dir = cfg_dir.join("providers").join("remote").join(id);
+        std::fs::create_dir_all(&dir).expect("create provider dir");
+        std::fs::write(
+            dir.join("provider.json"),
+            format!(
+                r#"{{"schemaVersion":1,"id":"{id}","displayName":"{name}","version":"1.0.0","runtime":"node","entry":"provider.cjs","requiredEnvVars":[],"output":"provider-snapshot-v1"}}"#
+            ),
+        )
+        .expect("write provider manifest");
+        std::fs::write(dir.join("provider.cjs"), source).expect("write provider source");
+    }
+
+    /// `<temp>\cfg` holding the canonical fake config (the committed
+    /// `config-schema29-fake.json`, byte-identical to what generate.ps1
+    /// spliced) and the two healthy provider caches; returns the config path.
+    /// `golden-broken` has no cache on purpose.
+    fn install_fake_providers(temp: &tempfile::TempDir) -> PathBuf {
+        let cfg_dir = temp.path().join("cfg");
+        std::fs::create_dir_all(&cfg_dir).expect("create cfg dir");
+        let config_path = cfg_dir.join(CONFIG_FILE_NAME);
+        let config = golden_text("config-schema29-fake.json").replace(
+            "<CONFIG_DIR>",
+            &cfg_dir.display().to_string().replace('\\', "\\\\"),
+        );
+        std::fs::write(&config_path, config).expect("write config");
+        write_provider_cache(&cfg_dir, "golden-ok-a", "Golden A", SOURCE_A);
+        write_provider_cache(&cfg_dir, "golden-ok-b", "Golden B", SOURCE_B);
+        config_path
+    }
+
+    /// "The generator's config dir right after a full refresh": the production
+    /// pipeline refreshes the fake Providers in this process.
+    fn healthy_config_path(temp: &tempfile::TempDir) -> PathBuf {
+        let config_path = install_fake_providers(temp);
+        crate::quota::build_app_snapshot_from_config_path(&config_path).expect("full refresh");
+        config_path
+    }
+
+    fn snapshot_cache_path(config_path: &Path) -> PathBuf {
+        config_path
+            .parent()
+            .expect("config parent")
+            .join(SNAPSHOT_FILE_NAME)
+    }
+
+    /// `cache-after-refresh.json` as the v1.9.1 binary left it on disk (the
+    /// normalized-away values get realistic stand-ins).
+    fn v1_9_1_cache_text(node_exe: &str) -> String {
+        golden_text("cache-after-refresh.json")
+            .replace("<TS>", "2026-01-01T00:00:00.000Z")
+            .replace("\"<DURATION_MS>\"", "42")
+            .replace("<NODE_EXE>", &node_exe.replace('\\', "\\\\"))
+            .replace(
+                "<OS_ERROR_MESSAGE>",
+                "The system cannot find the path specified.",
+            )
+    }
+
+    /// Fresh app start: a default config exists but no snapshot file.
+    fn fresh_default_config(temp: &tempfile::TempDir) -> PathBuf {
+        let config_path = temp.path().join(CONFIG_FILE_NAME);
+        crate::config::save_config_to_path(&config_path, &crate::config::default_config())
+            .expect("save default config");
+        config_path
+    }
+
+    // --- Normalization (README rules R1, R2, R4, R6, R7) ------------------------
+
+    /// .NET `\s` (`[\f\n\r\t\v\x85\p{Z}]`) is the Unicode White_Space set.
+    fn is_regex_whitespace(ch: char) -> bool {
+        ch.is_whitespace()
+    }
+
+    fn digits_end(bytes: &[u8], mut index: usize, count: usize) -> Option<usize> {
+        for _ in 0..count {
+            if !bytes.get(index)?.is_ascii_digit() {
+                return None;
+            }
+            index += 1;
+        }
+        Some(index)
+    }
+
+    fn literal_end(bytes: &[u8], index: usize, literal: u8) -> Option<usize> {
+        (bytes.get(index) == Some(&literal)).then_some(index + 1)
+    }
+
+    /// `\.\d+` (greedy) or nothing.
+    fn fraction_end(bytes: &[u8], index: usize) -> Option<usize> {
+        if bytes.get(index) != Some(&b'.') {
+            return None;
+        }
+        let digits_start = index + 1;
+        if !bytes.get(digits_start)?.is_ascii_digit() {
+            return None;
+        }
+        let mut end = digits_start + 1;
+        while bytes.get(end).is_some_and(|byte| byte.is_ascii_digit()) {
+            end += 1;
+        }
+        Some(end)
+    }
+
+    /// `Z|[+-]\d{2}:\d{2}`.
+    fn zone_end(bytes: &[u8], index: usize) -> Option<usize> {
+        match bytes.get(index)? {
+            b'Z' => Some(index + 1),
+            b'+' | b'-' => {
+                let hours = digits_end(bytes, index + 1, 2)?;
+                let colon = literal_end(bytes, hours, b':')?;
+                digits_end(bytes, colon, 2)
+            }
+            _ => None,
+        }
+    }
+
+    /// End of `\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})`
+    /// starting at `start` (the optional fraction is greedy, so it is tried
+    /// before the plain form).
+    fn timestamp_end(bytes: &[u8], start: usize) -> Option<usize> {
+        let year = digits_end(bytes, start, 4)?;
+        let month = digits_end(bytes, literal_end(bytes, year, b'-')?, 2)?;
+        let day = digits_end(bytes, literal_end(bytes, month, b'-')?, 2)?;
+        let hour = digits_end(bytes, literal_end(bytes, day, b'T')?, 2)?;
+        let minute = digits_end(bytes, literal_end(bytes, hour, b':')?, 2)?;
+        let second = digits_end(bytes, literal_end(bytes, minute, b':')?, 2)?;
+        if let Some(fraction) = fraction_end(bytes, second) {
+            if let Some(end) = zone_end(bytes, fraction) {
+                return Some(end);
+            }
+        }
+        zone_end(bytes, second)
+    }
+
+    /// R1: RFC 3339 timestamps → `<TS>`.
+    fn replace_timestamps(text: &str) -> String {
+        let bytes = text.as_bytes();
+        let mut out = String::with_capacity(text.len());
+        let mut index = 0;
+        while index < bytes.len() {
+            if bytes[index].is_ascii_digit() {
+                if let Some(end) = timestamp_end(bytes, index) {
+                    out.push_str("<TS>");
+                    index = end;
+                    continue;
+                }
+            }
+            let ch = text[index..].chars().next().expect("char boundary");
+            out.push(ch);
+            index += ch.len_utf8();
+        }
+        out
+    }
+
+    /// `\s*` starting at `index` (a char boundary).
+    fn whitespace_end(text: &str, mut index: usize) -> usize {
+        while let Some(ch) = text[index..].chars().next() {
+            if !is_regex_whitespace(ch) {
+                break;
+            }
+            index += ch.len_utf8();
+        }
+        index
+    }
+
+    /// End of `\d+` starting at `index` (a digit).
+    fn digit_run_end(bytes: &[u8], mut index: usize) -> usize {
+        while bytes.get(index).is_some_and(|byte| byte.is_ascii_digit()) {
+            index += 1;
+        }
+        index
+    }
+
+    /// R2: `("durationMs"\s*:\s*)\d+` → `${1}"<DURATION_MS>"`.
+    fn replace_duration_ms(text: &str) -> String {
+        const NEEDLE: &str = "\"durationMs\"";
+        let bytes = text.as_bytes();
+        let mut out = String::with_capacity(text.len());
+        let mut copied_up_to = 0;
+        let mut search_from = 0;
+        while let Some(offset) = text[search_from..].find(NEEDLE) {
+            let start = search_from + offset;
+            let after_needle = start + NEEDLE.len();
+            let digits_start = Some(whitespace_end(text, after_needle))
+                .filter(|index| bytes.get(*index) == Some(&b':'))
+                .map(|index| whitespace_end(text, index + 1))
+                .filter(|index| bytes.get(*index).is_some_and(|byte| byte.is_ascii_digit()));
+            if let Some(digits_start) = digits_start {
+                let digits_end = digit_run_end(bytes, digits_start);
+                out.push_str(&text[copied_up_to..digits_start]);
+                out.push_str("\"<DURATION_MS>\"");
+                copied_up_to = digits_end;
+                search_from = digits_end;
+                continue;
+            }
+            search_from = start + 1;
+        }
+        out.push_str(&text[copied_up_to..]);
+        out
+    }
+
+    /// Literal, case-insensitive replacement of an escaped literal, in the
+    /// three path forms (R4): JSON-escaped, raw, forward slashes.
+    fn replace_path_forms(text: &str, path: &str, token: &str) -> String {
+        let forms = [
+            path.replace('\\', "\\\\"),
+            path.to_string(),
+            path.replace('\\', "/"),
+        ];
+        let mut text = text.to_string();
+        for form in &forms {
+            assert!(!form.is_empty(), "an empty needle would match everywhere");
+            let bytes = text.as_bytes();
+            let needle = form.as_bytes();
+            let mut out = String::with_capacity(text.len());
+            let mut index = 0;
+            while index < bytes.len() {
+                let candidate = bytes.get(index..index + needle.len());
+                if candidate.is_some_and(|candidate| candidate.eq_ignore_ascii_case(needle)) {
+                    out.push_str(token);
+                    index += needle.len();
+                    continue;
+                }
+                let ch = text[index..].chars().next().expect("char boundary");
+                out.push(ch);
+                index += ch.len_utf8();
+            }
+            text = out;
+        }
+        text
+    }
+
+    /// `(os error \d+)` at `index`; returns the end of the match.
+    fn os_error_code_end(text: &str, index: usize) -> Option<usize> {
+        const CODE: &str = "(os error ";
+        let bytes = text.as_bytes();
+        if bytes.get(index..index + CODE.len()) != Some(CODE.as_bytes()) {
+            return None;
+        }
+        let digits_start = index + CODE.len();
+        let digits_end = digit_run_end(bytes, digits_start);
+        if digits_end == digits_start || bytes.get(digits_end) != Some(&b')') {
+            return None;
+        }
+        Some(digits_end + 1)
+    }
+
+    /// End of `.*?\s(os error \d+)` starting at `body_start` (a char boundary):
+    /// `(start of the code group, end of the whole match)`. The `.*?` expands
+    /// lazily and never crosses a line feed.
+    fn lazy_os_error_end(text: &str, body_start: usize) -> Option<(usize, usize)> {
+        let mut index = body_start;
+        while index < text.len() {
+            let ch = text[index..].chars().next().expect("char boundary");
+            if is_regex_whitespace(ch) {
+                let after_whitespace = index + ch.len_utf8();
+                if let Some(end) = os_error_code_end(text, after_whitespace) {
+                    return Some((after_whitespace, end));
+                }
+            }
+            if ch == '\n' {
+                return None;
+            }
+            index += ch.len_utf8();
+        }
+        None
+    }
+
+    /// R6: `(IO error: ).*?\s(\(os error \d+\))` → `${1}<OS_ERROR_MESSAGE> ${2}`.
+    fn replace_os_error_messages(text: &str) -> String {
+        const NEEDLE: &str = "IO error: ";
+        let mut out = String::with_capacity(text.len());
+        let mut copied_up_to = 0;
+        let mut search_from = 0;
+        while let Some(offset) = text[search_from..].find(NEEDLE) {
+            let start = search_from + offset;
+            let body_start = start + NEEDLE.len();
+            if let Some((code_start, end)) = lazy_os_error_end(text, body_start) {
+                out.push_str(&text[copied_up_to..body_start]);
+                out.push_str("<OS_ERROR_MESSAGE>");
+                out.push(' ');
+                out.push_str(&text[code_start..end]);
+                copied_up_to = end;
+                search_from = end;
+                continue;
+            }
+            search_from = start + 1;
+        }
+        out.push_str(&text[copied_up_to..]);
+        out
+    }
+
+    /// R7: `("appVersion":")[^"]*(")` → `${1}<APP_VERSION>${2}`.
+    fn replace_app_version(text: &str) -> String {
+        const NEEDLE: &str = "\"appVersion\":\"";
+        let mut out = String::with_capacity(text.len());
+        let mut copied_up_to = 0;
+        let mut search_from = 0;
+        while let Some(offset) = text[search_from..].find(NEEDLE) {
+            let start = search_from + offset;
+            let value_start = start + NEEDLE.len();
+            if let Some(value_len) = text[value_start..].find('"') {
+                let closing_quote = value_start + value_len;
+                out.push_str(&text[copied_up_to..value_start]);
+                out.push_str("<APP_VERSION>");
+                // `${2}` is the closing quote: it is copied with the next slice.
+                copied_up_to = closing_quote;
+                search_from = closing_quote + 1;
+                continue;
+            }
+            search_from = start + 1;
+        }
+        out.push_str(&text[copied_up_to..]);
+        out
+    }
+
+    /// R1 → R2 → R4 (the resolved node executable) → R6 → R7.
+    fn normalize(text: &str) -> String {
+        let node_exe = crate::remote_provider::resolve_runtime("node")
+            .expect("node on PATH")
+            .display()
+            .to_string();
+        let text = replace_timestamps(text);
+        let text = replace_duration_ms(&text);
+        let text = replace_path_forms(&text, &node_exe, "<NODE_EXE>");
+        let text = replace_os_error_messages(&text);
+        replace_app_version(&text)
+    }
+
+    // --- Harness ----------------------------------------------------------------
+
+    struct RawResponse {
+        status: u16,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+    }
+
+    impl RawResponse {
+        fn header(&self, name: &str) -> Option<&str> {
+            self.headers
+                .iter()
+                .find(|(field, _)| field.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.as_str())
+        }
+    }
+
+    fn parse_response(raw: &[u8]) -> RawResponse {
+        let split = raw
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .expect("header terminator");
+        let head = String::from_utf8_lossy(&raw[..split]).into_owned();
+        let mut lines = head.split("\r\n");
+        let status_line = lines.next().unwrap_or_default();
+        let status = status_line
+            .strip_prefix("HTTP/1.1 ")
+            .and_then(|rest| rest.get(..3))
+            .and_then(|code| code.parse().ok())
+            .unwrap_or_else(|| panic!("status line {status_line:?}"));
+        let headers = lines
+            .filter_map(|line| line.split_once(':'))
+            .map(|(field, value)| (field.trim().to_string(), value.trim().to_string()))
+            .collect();
+        RawResponse {
+            status,
+            headers,
+            body: raw[split + 4..].to_vec(),
+        }
+    }
+
+    struct Harness {
+        _temp: tempfile::TempDir,
+        server: Arc<Server>,
+        shutdown: Arc<AtomicBool>,
+        worker: Option<JoinHandle<()>>,
+        address: SocketAddr,
+    }
+
+    impl Harness {
+        fn spawn(
+            temp: tempfile::TempDir,
+            config_path: PathBuf,
+            log_config_path: PathBuf,
+            token: Option<&str>,
+            refresh_in_flight: bool,
+        ) -> Self {
+            let log = LogSink::from_config_path(&log_config_path, &crate::config::default_config());
+            let server = Arc::new(
+                Server::http(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))
+                    .expect("start harness server"),
+            );
+            let address = server.server_addr().to_ip().expect("IP listener");
+            let shutdown = Arc::new(AtomicBool::new(false));
+            let worker = spawn_server_worker(
+                server.clone(),
+                shutdown.clone(),
+                RequestState {
+                    config_path,
+                    token: token.map(str::to_string),
+                    refresh_in_flight: Arc::new(AtomicBool::new(refresh_in_flight)),
+                    log,
+                    test_snapshot: None,
+                },
+            );
+            Self {
+                _temp: temp,
+                server,
+                shutdown,
+                worker: Some(worker),
+                address,
+            }
+        }
+
+        fn request(&self, request: &str) -> RawResponse {
+            let mut stream = TcpStream::connect(self.address).expect("connect to the local API");
+            stream
+                .set_read_timeout(Some(READ_TIMEOUT))
+                .expect("set read timeout");
+            stream.write_all(request.as_bytes()).expect("write request");
+            let mut response = Vec::new();
+            stream.read_to_end(&mut response).expect("read response");
+            parse_response(&response)
+        }
+
+        fn get(&self, path: &str) -> RawResponse {
+            self.request(&format!(
+                "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+            ))
+        }
+
+        fn get_with_authorization(&self, path: &str, token: &str) -> RawResponse {
+            self.request(&format!(
+                "GET {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+            ))
+        }
+
+        fn post(&self, path: &str) -> RawResponse {
+            self.request(&format!(
+                "POST {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+            ))
+        }
+    }
+
+    impl Drop for Harness {
+        fn drop(&mut self) {
+            self.shutdown.store(true, Ordering::Release);
+            self.server.unblock();
+            if let Some(worker) = self.worker.take() {
+                let _ = worker.join();
+            }
+        }
+    }
+
+    /// Sends the golden's request (`method` + `path` from the `.meta.json`)
+    /// and asserts the status, the deterministic headers and the body.
+    fn assert_api_golden(harness: &Harness, golden: &str) -> RawResponse {
+        let meta = api_meta(golden);
+        let response = match meta.method.as_str() {
+            "GET" => harness.get(&meta.path),
+            "POST" => harness.post(&meta.path),
+            method => panic!("{golden}: unsupported method {method}"),
+        };
+        assert_eq!(response.status, meta.status, "{golden}: status");
+        assert_eq!(
+            response.header("Content-Type"),
+            Some(meta.content_type.as_str()),
+            "{golden}: Content-Type"
+        );
+        assert_eq!(
+            response.header("Cache-Control"),
+            Some(meta.cache_control.as_str()),
+            "{golden}: Cache-Control"
+        );
+        assert_eq!(
+            response.header("Server"),
+            Some(meta.server.as_str()),
+            "{golden}: Server"
+        );
+        let expected = golden_bytes(&format!("{golden}.json"));
+        assert!(
+            !expected.ends_with(b"\n"),
+            "{golden}: API bodies have no trailing newline"
+        );
+        let actual = normalize(&String::from_utf8_lossy(&response.body));
+        assert_eq!(
+            actual.as_bytes(),
+            expected,
+            "{golden}: body\n  actual:   {actual}\n  expected: {}",
+            String::from_utf8_lossy(&expected)
+        );
+        response
+    }
+
+    fn fresh_default_harness(token: Option<&str>, refresh_in_flight: bool) -> Harness {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let config_path = fresh_default_config(&temp);
+        Harness::spawn(
+            temp,
+            config_path.clone(),
+            config_path,
+            token,
+            refresh_in_flight,
+        )
+    }
+
+    fn healthy_harness() -> Harness {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let config_path = healthy_config_path(&temp);
+        Harness::spawn(temp, config_path.clone(), config_path, None, false)
+    }
+
+    // --- api-*.json goldens ------------------------------------------------------
+
+    #[test]
+    fn api_health() {
+        let harness = healthy_harness();
+        assert_api_golden(&harness, "api-health");
+    }
+
+    #[test]
+    fn api_snapshot_200() {
+        let harness = healthy_harness();
+        assert_api_golden(&harness, "api-snapshot-200");
+    }
+
+    #[test]
+    fn api_refresh_202() {
+        // Under cfg(test) `refresh_response` only flips the in-flight flag,
+        // so the body does not depend on the snapshot state.
+        let harness = fresh_default_harness(None, false);
+        assert_api_golden(&harness, "api-refresh-202");
+    }
+
+    #[test]
+    fn api_404_route() {
+        let harness = fresh_default_harness(None, false);
+        let not_found = assert_api_golden(&harness, "api-404-route");
+        // A known path with another method answers the same 404 body.
+        let wrong_method = harness.post("/v1/health");
+        assert_eq!(wrong_method.status, 404);
+        assert_eq!(wrong_method.body, not_found.body);
+        // The query string is stripped before routing.
+        let query = harness.get("/v1/health?x=1");
+        assert_eq!(query.status, 200, "query string is stripped before routing");
+    }
+
+    #[test]
+    fn api_health_no_snapshot() {
+        let harness = fresh_default_harness(None, false);
+        assert_api_golden(&harness, "api-health-no-snapshot");
+    }
+
+    #[test]
+    fn api_snapshot_404() {
+        let harness = fresh_default_harness(None, false);
+        assert_api_golden(&harness, "api-snapshot-404");
+    }
+
+    #[test]
+    fn api_snapshot_503() {
+        // The config cannot be loaded or created because its parent path
+        // component is a regular file, so reading the snapshot fails.
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_config = fresh_default_config(&temp);
+        let blocker = temp.path().join("not-a-directory");
+        std::fs::write(&blocker, b"").expect("write blocker");
+        let unloadable_config = blocker.join(CONFIG_FILE_NAME);
+        assert!(crate::config::load_or_create_config(&unloadable_config).is_err());
+        let harness = Harness::spawn(temp, unloadable_config, log_config, None, false);
+        assert_api_golden(&harness, "api-snapshot-503");
+    }
+
+    #[test]
+    fn api_refresh_in_progress() {
+        // Another API refresh is already running.
+        let harness = fresh_default_harness(None, true);
+        assert_api_golden(&harness, "api-refresh-in-progress");
+    }
+
+    #[test]
+    fn api_401() {
+        // Network listener with a token: auth is checked before routing.
+        let harness = fresh_default_harness(Some(TOKEN), false);
+        let unauthorized = assert_api_golden(&harness, "api-401");
+        let invalid = harness.get_with_authorization("/v1/snapshot", "wrong-token");
+        assert_eq!(invalid.status, 401);
+        assert_eq!(
+            invalid.body, unauthorized.body,
+            "invalid token must match missing token"
+        );
+        let missing_prefix = harness.request(&format!(
+            "GET /v1/snapshot HTTP/1.1\r\nHost: localhost\r\nAuthorization: {TOKEN}\r\nConnection: close\r\n\r\n"
+        ));
+        assert_eq!(missing_prefix.status, 401);
+        assert_eq!(missing_prefix.body, unauthorized.body);
+        let unknown_route = harness.get("/v1/nope");
+        assert_eq!(unknown_route.status, 401);
+        assert_eq!(
+            unknown_route.body, unauthorized.body,
+            "auth precedes routing"
+        );
+        let authorized = harness.get_with_authorization("/v1/health", TOKEN);
+        assert_eq!(authorized.status, 200);
+    }
+
+    // --- Snapshot cache contract through the coordinator ----------------------------
+
+    #[test]
+    fn refresh_through_the_coordinator_writes_the_baseline_snapshot_cache() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let config_path = healthy_config_path(&temp);
+        let cache =
+            std::fs::read_to_string(snapshot_cache_path(&config_path)).expect("snapshot cache");
+        assert_eq!(
+            normalize(&cache),
+            golden_text("cache-after-refresh.json"),
+            "last_snapshot.quotaBarWin.json after the first refresh"
+        );
+    }
+
+    #[test]
+    fn api_snapshot_serves_the_v1_9_1_disk_cache() {
+        // M24: a v1.9.1 installation whose snapshot cache the new store adopts
+        // from disk unchanged; no refresh runs.
+        let temp = tempfile::tempdir().expect("temp dir");
+        let config_path = install_fake_providers(&temp);
+        let node_exe = crate::remote_provider::resolve_runtime("node")
+            .expect("node on PATH")
+            .display()
+            .to_string();
+        std::fs::write(
+            snapshot_cache_path(&config_path),
+            v1_9_1_cache_text(&node_exe),
+        )
+        .expect("write the v1.9.1 cache");
+        let harness = Harness::spawn(temp, config_path.clone(), config_path, None, false);
+        assert_api_golden(&harness, "api-health");
+        assert_api_golden(&harness, "api-snapshot-200");
+    }
+}
