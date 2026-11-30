@@ -1,0 +1,231 @@
+
+// ---------------------------------------------------------------------------
+// T01 API golden harness. NOT part of the crate.
+// `fixtures/expected/legacy/generate.ps1 -WithApi` appends this block to
+// src-tauri/src/local_api.rs, runs ONE `cargo test --lib api_golden_harness::<case>`
+// PROCESS PER CASE, and restores the file byte-for-byte. It drives the real
+// handle_request() over a loopback listener with an ephemeral port (no Tauri
+// AppHandle is needed under cfg(test): RequestState has test_snapshot instead of
+// app) and writes every raw HTTP response to $QBW_GOLDEN_API_OUT/<name>.http.
+// Nothing here talks to anything but 127.0.0.1 and the fake Provider state the
+// generator created.
+//
+// One process per case matters: quota.rs keeps a process-global in-memory
+// snapshot cache, so cases that must observe "no snapshot yet" need a fresh
+// process exactly like a fresh app start.
+// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod api_golden_harness {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        net::TcpStream,
+        path::{Path, PathBuf},
+    };
+
+    /// Fake token for the network-listener case; never appears in any body.
+    const TOKEN: &str = "golden-fake-token-00000000000000000000000000000000";
+
+    fn out_dir() -> PathBuf {
+        let Ok(out_dir) = std::env::var("QBW_GOLDEN_API_OUT") else {
+            return PathBuf::new(); // Only generate.ps1 -WithApi configures the harness.
+        };
+        let out_dir = PathBuf::from(out_dir);
+        std::fs::create_dir_all(&out_dir).expect("create output dir");
+        out_dir
+    }
+
+    fn healthy_config() -> PathBuf {
+        PathBuf::from(std::env::var("QBW_GOLDEN_API_CFG").expect("QBW_GOLDEN_API_CFG"))
+            .join("config.quotaBarWin.json")
+    }
+
+    fn spawn(
+        config_path: PathBuf,
+        log_config_path: PathBuf,
+        token: Option<&str>,
+        refresh_in_flight: bool,
+    ) -> (Arc<Server>, Arc<AtomicBool>, JoinHandle<()>, SocketAddr) {
+        let log = LogSink::from_config_path(&log_config_path, &crate::config::default_config());
+        let server = Arc::new(
+            Server::http(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))
+                .expect("start harness server"),
+        );
+        let address = server.server_addr().to_ip().expect("IP listener");
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let worker = spawn_server_worker(
+            server.clone(),
+            shutdown.clone(),
+            RequestState {
+                config_path,
+                token: token.map(str::to_string),
+                refresh_in_flight: Arc::new(AtomicBool::new(refresh_in_flight)),
+                log,
+                test_snapshot: None,
+            },
+        );
+        (server, shutdown, worker, address)
+    }
+
+    fn stop(server: Arc<Server>, shutdown: Arc<AtomicBool>, worker: JoinHandle<()>) {
+        shutdown.store(true, Ordering::Release);
+        server.unblock();
+        worker.join().expect("join harness server worker");
+    }
+
+    fn capture(out_dir: &Path, address: SocketAddr, name: &str, request: &str) -> Vec<u8> {
+        let mut stream = TcpStream::connect(address).expect("connect to harness API");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("set read timeout");
+        stream.write_all(request.as_bytes()).expect("write request");
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).expect("read response");
+        std::fs::write(out_dir.join(format!("{name}.http")), &response)
+            .expect("write raw response");
+        println!("captured {name}: {} bytes", response.len());
+        response
+    }
+
+    fn body(response: &[u8]) -> &[u8] {
+        let split = response
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n".as_slice())
+            .expect("header terminator");
+        &response[split + 4..]
+    }
+
+    fn get(path: &str) -> String {
+        format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+    }
+
+    fn get_with_authorization(path: &str, token: &str) -> String {
+        format!(
+            "GET {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+        )
+    }
+
+    fn post(path: &str) -> String {
+        format!(
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        )
+    }
+
+    fn fresh_default_config(temp: &tempfile::TempDir) -> PathBuf {
+        let config_path = temp.path().join("config.quotaBarWin.json");
+        crate::config::save_config_to_path(&config_path, &crate::config::default_config())
+            .expect("save default config");
+        config_path
+    }
+
+    #[test]
+    fn a_healthy_state() {
+        let out_dir = out_dir();
+        if out_dir.as_os_str().is_empty() {
+            return;
+        }
+        // The generator's config dir right after a full refresh.
+        let healthy_config = healthy_config();
+        let (server, shutdown, worker, address) =
+            spawn(healthy_config.clone(), healthy_config.clone(), None, false);
+        capture(&out_dir, address, "api-health", &get("/v1/health"));
+        capture(&out_dir, address, "api-snapshot-200", &get("/v1/snapshot"));
+        capture(&out_dir, address, "api-refresh-202", &post("/v1/refresh"));
+        capture(&out_dir, address, "api-404-route", &get("/v1/nope"));
+        let wrong_method = capture(&out_dir, address, "api-404-route-post-health", &post("/v1/health"));
+        assert!(wrong_method.starts_with(b"HTTP/1.1 404"), "wrong method must 404");
+        let query = capture(&out_dir, address, "api-404-route-query", &get("/v1/health?x=1"));
+        assert!(query.starts_with(b"HTTP/1.1 200"), "query string is stripped before routing");
+        stop(server, shutdown, worker);
+    }
+
+    #[test]
+    fn b_no_snapshot() {
+        let out_dir = out_dir();
+        if out_dir.as_os_str().is_empty() {
+            return;
+        }
+        // Fresh app start: a default config exists but no last_snapshot file.
+        let temp = tempfile::tempdir().expect("temp dir");
+        let config_path = fresh_default_config(&temp);
+        let (server, shutdown, worker, address) =
+            spawn(config_path.clone(), config_path.clone(), None, false);
+        capture(&out_dir, address, "api-health-no-snapshot", &get("/v1/health"));
+        capture(&out_dir, address, "api-snapshot-404", &get("/v1/snapshot"));
+        stop(server, shutdown, worker);
+    }
+
+    #[test]
+    fn c_snapshot_unavailable() {
+        let out_dir = out_dir();
+        if out_dir.as_os_str().is_empty() {
+            return;
+        }
+        // The config cannot be loaded or created because its parent path
+        // component is a regular file, so reading the snapshot fails.
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_config = fresh_default_config(&temp);
+        let blocker = temp.path().join("not-a-directory");
+        std::fs::write(&blocker, b"").expect("write blocker");
+        let unloadable_config = blocker.join("config.quotaBarWin.json");
+        assert!(crate::config::load_or_create_config(&unloadable_config).is_err());
+        let (server, shutdown, worker, address) =
+            spawn(unloadable_config, log_config.clone(), None, false);
+        capture(&out_dir, address, "api-snapshot-503", &get("/v1/snapshot"));
+        stop(server, shutdown, worker);
+    }
+
+    #[test]
+    fn d_refresh_in_progress() {
+        let out_dir = out_dir();
+        if out_dir.as_os_str().is_empty() {
+            return;
+        }
+        let temp = tempfile::tempdir().expect("temp dir");
+        let config_path = fresh_default_config(&temp);
+        // Another API refresh is already running.
+        let (server, shutdown, worker, address) =
+            spawn(config_path.clone(), config_path.clone(), None, true);
+        capture(&out_dir, address, "api-refresh-in-progress", &post("/v1/refresh"));
+        stop(server, shutdown, worker);
+    }
+
+    #[test]
+    fn e_network_auth() {
+        let out_dir = out_dir();
+        if out_dir.as_os_str().is_empty() {
+            return;
+        }
+        // Network listener with a token: auth is checked before routing.
+        let temp = tempfile::tempdir().expect("temp dir");
+        let config_path = fresh_default_config(&temp);
+        let (server, shutdown, worker, address) =
+            spawn(config_path.clone(), config_path.clone(), Some(TOKEN), false);
+        let unauthorized = capture(&out_dir, address, "api-401", &get("/v1/snapshot"));
+        assert!(unauthorized.starts_with(b"HTTP/1.1 401"), "{:?}", String::from_utf8_lossy(&unauthorized));
+        let invalid = capture(
+            &out_dir,
+            address,
+            "api-401-invalid-token",
+            &get_with_authorization("/v1/snapshot", "wrong-token"),
+        );
+        assert_eq!(body(&unauthorized), body(&invalid), "invalid token must match missing token");
+        let missing_prefix = capture(
+            &out_dir,
+            address,
+            "api-401-no-bearer-prefix",
+            &format!("GET /v1/snapshot HTTP/1.1\r\nHost: localhost\r\nAuthorization: {TOKEN}\r\nConnection: close\r\n\r\n"),
+        );
+        assert_eq!(body(&unauthorized), body(&missing_prefix));
+        let unknown_route = capture(&out_dir, address, "api-401-unknown-route", &get("/v1/nope"));
+        assert_eq!(body(&unauthorized), body(&unknown_route), "auth precedes routing");
+        let authorized = capture(
+            &out_dir,
+            address,
+            "api-200-with-token",
+            &get_with_authorization("/v1/health", TOKEN),
+        );
+        assert!(authorized.starts_with(b"HTTP/1.1 200"));
+        stop(server, shutdown, worker);
+    }
+}
