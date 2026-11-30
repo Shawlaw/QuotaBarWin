@@ -6,7 +6,8 @@ import {
   formatDisplayValue,
   formatQuotaReset,
   formatQuotaResetTooltip,
-  normalizeProviderStatus
+  normalizeProviderStatus,
+  providerStatusForInstance
 } from "./providerStatus";
 
 afterEach(() => {
@@ -110,6 +111,15 @@ describe("calculateProviderStatus", () => {
 
   test("marks_error_when_provider_refresh_failed", () => {
     expect(calculateProviderStatus({ ...provider, status: "error", error: "failed" }, 20)).toBe("error");
+  });
+
+  test("derives_an_error_or_unknown_status_for_an_instance_without_rows", () => {
+    const instance = { instanceId: "a", generation: 1, phase: "idle" as const, stale: false, rowIds: [] };
+
+    expect(providerStatusForInstance({ ...instance, outcome: "failed" })).toBe("error");
+    expect(providerStatusForInstance({ ...instance, outcome: "internal-error" })).toBe("error");
+    expect(providerStatusForInstance({ ...instance, outcome: "accepted" })).toBe("unknown");
+    expect(providerStatusForInstance({ ...instance, phase: "running" })).toBe("unknown");
   });
 });
 
