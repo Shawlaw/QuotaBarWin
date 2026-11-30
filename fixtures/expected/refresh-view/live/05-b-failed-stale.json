@@ -1,0 +1,209 @@
+{
+  "configPresentationRevision": 1,
+  "contextId": "fixturectx00000001",
+  "instances": [
+    {
+      "flightId": 1,
+      "generation": 1,
+      "instanceId": "fixture-a",
+      "lastAttemptAt": "2026-11-30T10:01:00.400Z",
+      "lastSuccessAt": "2026-11-30T10:01:00.400Z",
+      "outcome": "accepted",
+      "phase": "idle",
+      "rowIds": [
+        "fixture-a"
+      ],
+      "stale": false
+    },
+    {
+      "flightId": 2,
+      "generation": 1,
+      "instanceId": "fixture-b",
+      "lastAttemptAt": "2026-11-30T10:01:00.600Z",
+      "lastSuccessAt": "2026-11-30T09:50:00.000Z",
+      "outcome": "failed",
+      "phase": "idle",
+      "rowIds": [
+        "fixture-b"
+      ],
+      "stale": true
+    },
+    {
+      "flightId": 3,
+      "generation": 1,
+      "instanceId": "fixture-c",
+      "lastAttemptAt": "2026-11-30T10:01:00.000Z",
+      "lastSuccessAt": "2026-11-30T10:01:00.000Z",
+      "outcome": "accepted",
+      "phase": "idle",
+      "rowIds": [
+        "fixture-c"
+      ],
+      "stale": false
+    },
+    {
+      "flightId": 4,
+      "generation": 1,
+      "instanceId": "fixture-d",
+      "lastAttemptAt": "2026-11-30T10:01:00.200Z",
+      "lastSuccessAt": "2026-11-30T10:01:00.200Z",
+      "outcome": "accepted",
+      "phase": "idle",
+      "rowIds": [
+        "fixture-d"
+      ],
+      "stale": false
+    }
+  ],
+  "revision": 14,
+  "rounds": [
+    {
+      "accepted": 3,
+      "canceled": 0,
+      "failed": 1,
+      "finishedAt": "2026-11-30T10:01:00.600Z",
+      "refreshId": 1,
+      "scope": "all",
+      "startedAt": "2026-11-30T10:01:00.000Z",
+      "superseded": 0,
+      "terminal": 4,
+      "total": 4
+    }
+  ],
+  "schemaVersion": 1,
+  "sessionId": "fixture-session-0001",
+  "snapshot": {
+    "providers": [
+      {
+        "diagnostics": {
+          "checkedAt": "<TS>",
+          "commandPath": "<NODE_EXE>",
+          "durationMs": 0,
+          "exitCode": 0,
+          "messages": [],
+          "stderr": null,
+          "timedOut": false
+        },
+        "error": null,
+        "id": "fixture-a",
+        "metadata": null,
+        "name": "Fixture A",
+        "source": "remote",
+        "status": "ok",
+        "updatedAt": "2026-11-30T10:01:00.400Z",
+        "windows": [
+          {
+            "confidence": "exact",
+            "id": "weekly",
+            "label": "Weekly",
+            "limit": null,
+            "remainingPercent": 25.0,
+            "resetAt": "2026-12-07T00:00:00.000Z",
+            "resetText": null,
+            "unit": null,
+            "used": null,
+            "usedPercent": 75.0
+          }
+        ]
+      },
+      {
+        "diagnostics": {
+          "checkedAt": "<TS>",
+          "commandPath": "<NODE_EXE>",
+          "durationMs": 0,
+          "exitCode": 2,
+          "messages": [],
+          "stderr": "FIXTURE_FAILURE: simulated upstream outage",
+          "timedOut": false
+        },
+        "error": "Remote provider exited with a non-zero status",
+        "id": "fixture-b",
+        "metadata": null,
+        "name": "Fixture B",
+        "source": "remote",
+        "status": "stale",
+        "updatedAt": "2026-11-30T09:50:00.000Z",
+        "windows": [
+          {
+            "confidence": "exact",
+            "id": "weekly",
+            "label": "Weekly",
+            "limit": null,
+            "remainingPercent": 30.0,
+            "resetAt": "2026-12-07T00:00:00.000Z",
+            "resetText": null,
+            "unit": null,
+            "used": null,
+            "usedPercent": 70.0
+          }
+        ]
+      },
+      {
+        "diagnostics": {
+          "checkedAt": "<TS>",
+          "commandPath": "<NODE_EXE>",
+          "durationMs": 0,
+          "exitCode": 0,
+          "messages": [],
+          "stderr": null,
+          "timedOut": false
+        },
+        "error": null,
+        "id": "fixture-c",
+        "metadata": null,
+        "name": "Fixture C",
+        "source": "remote",
+        "status": "ok",
+        "updatedAt": "2026-11-30T10:01:00.000Z",
+        "windows": [
+          {
+            "confidence": "exact",
+            "id": "weekly",
+            "label": "Weekly",
+            "limit": null,
+            "remainingPercent": 45.0,
+            "resetAt": "2026-12-07T00:00:00.000Z",
+            "resetText": null,
+            "unit": null,
+            "used": null,
+            "usedPercent": 55.0
+          }
+        ]
+      },
+      {
+        "diagnostics": {
+          "checkedAt": "<TS>",
+          "commandPath": "<NODE_EXE>",
+          "durationMs": 0,
+          "exitCode": 0,
+          "messages": [],
+          "stderr": null,
+          "timedOut": false
+        },
+        "error": null,
+        "id": "fixture-d",
+        "metadata": null,
+        "name": "Fixture D",
+        "source": "remote",
+        "status": "ok",
+        "updatedAt": "2026-11-30T10:01:00.200Z",
+        "windows": [
+          {
+            "confidence": "exact",
+            "id": "weekly",
+            "label": "Weekly",
+            "limit": null,
+            "remainingPercent": 55.0,
+            "resetAt": "2026-12-07T00:00:00.000Z",
+            "resetText": null,
+            "unit": null,
+            "used": null,
+            "usedPercent": 45.0
+          }
+        ]
+      }
+    ],
+    "refreshedAt": "2026-11-30T10:01:00.600Z",
+    "schemaVersion": 1
+  }
+}
