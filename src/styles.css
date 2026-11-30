@@ -2428,6 +2428,40 @@ button:disabled {
   min-width: 0;
 }
 
+/* main-progressive: main-window phase hints and no-data placeholders. */
+.button-refresh[aria-busy="true"],
+.provider-card__refresh[aria-busy="true"] {
+  cursor: progress;
+}
+
+/* Fixed width so "Refresh" / "Refreshing" / "Queued" never shift the card
+   header while an instance is queued or running. */
+.provider-card__refresh {
+  inline-size: 84px;
+  overflow: hidden;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.quota-window--pending .quota-window__meta strong,
+.quota-window--pending .quota-window__meta span,
+.quota-window--pending .quota-window__details {
+  color: var(--qb-text-subtle);
+}
+
+/* Same height as a real progress track, so the card does not resize when the
+   first accepted group arrives. Nothing is filled: no 0%, no full bar. */
+.quota-window__placeholder-track {
+  block-size: 12px;
+}
+
+/* Error variant of the existing transient banner geometry. */
+.single-instance-notice--error {
+  background: var(--qb-error-bg);
+  border-color: var(--qb-danger-border);
+  color: var(--qb-error-text);
+}
+
 /* tray-progressive */
 /* Progressive refresh (RefreshViewV1) in the tray popup: the per-Provider
    refresh hint and the local placeholder drawn while an instance has no

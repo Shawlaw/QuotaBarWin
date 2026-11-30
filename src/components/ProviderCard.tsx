@@ -1,5 +1,10 @@
-import { useState } from "react";
-import type { ProviderDiagnostics, ProviderSnapshot, QuotaWindow } from "../types";
+import { memo, useState } from "react";
+import type {
+  ProviderDiagnostics,
+  ProviderSnapshot,
+  QuotaWindow,
+  RefreshInstancePhase
+} from "../types";
 import {
   calculateProviderStatus,
   displayPercentForWindow,
@@ -8,26 +13,38 @@ import {
   formatQuotaReset,
   formatQuotaResetTooltip,
   formatShortDateTime,
-  windowStatus
+  windowStatus,
+  type DisplayMode
 } from "../lib/providerStatus";
 import { useI18n } from "../i18n";
 import { ProgressBar } from "./ProgressBar";
 
 type ProviderCardProps = {
   provider: ProviderSnapshot;
-  displayMode?: "remaining" | "used";
+  displayMode?: DisplayMode;
   lowQuotaWarningThreshold?: number;
-  isRefreshing?: boolean;
-  onRefresh?: () => void;
+  /**
+   * Phase of the provider's refresh instance in the authoritative view. Every
+   * prop is a primitive (or the structurally shared `provider` row) so the
+   * memoized card only re-renders when its own data or phase changed.
+   */
+  phase?: RefreshInstancePhase;
+  /** The backend holds no accepted row for this instance: show "—" placeholders. */
+  placeholder?: boolean;
+  onRefresh?: (providerId: string) => void;
 };
 
 const MAX_COLLAPSED_WINDOWS = 4;
 
-export function ProviderCard({
+/** Placeholder shown for a window while the instance has no accepted data. */
+const PENDING_VALUE = "—";
+
+export const ProviderCard = memo(function ProviderCard({
   provider,
   displayMode = "remaining",
   lowQuotaWarningThreshold = 20,
-  isRefreshing = false,
+  phase = "idle",
+  placeholder = false,
   onRefresh
 }: ProviderCardProps) {
   const { t } = useI18n();
@@ -36,14 +53,28 @@ export function ProviderCard({
   const refreshedAt = provider.updatedAt ?? provider.diagnostics?.checkedAt ?? null;
   const effectiveStatus = calculateProviderStatus(provider, lowQuotaWarningThreshold);
   const statusLabel = t.providerCard.statusLabel(effectiveStatus);
-  const canOpenStatus = effectiveStatus === "warning" || effectiveStatus === "error" || effectiveStatus === "stale";
+  // A placeholder has no diagnostics to show, so its status is not a toggle.
+  const canOpenStatus =
+    !placeholder &&
+    (effectiveStatus === "warning" || effectiveStatus === "error" || effectiveStatus === "stale");
   const hiddenWindowCount = Math.max(0, provider.windows.length - MAX_COLLAPSED_WINDOWS);
   const visibleWindows = expanded
     ? provider.windows
     : provider.windows.slice(0, MAX_COLLAPSED_WINDOWS);
+  // Cached values stay visible while the instance is queued or running; the
+  // refresh button is the only hint, so no card grows for a transient status.
+  const isBusy = phase === "queued" || phase === "running";
+  const phaseLabel = phase === "queued" ? t.providerCard.queued : t.providerCard.refreshing;
+  // An instance without a row cannot report an error message: the failure is
+  // known only from its outcome.
+  const missingDataError = placeholder && effectiveStatus === "error";
 
   return (
-    <article className={`provider-card provider-card--${effectiveStatus}`} data-testid={`provider-card-${provider.id}`}>
+    <article
+      className={`provider-card provider-card--${effectiveStatus}${isBusy ? " provider-card--refreshing" : ""}${placeholder ? " provider-card--placeholder" : ""}`}
+      data-testid={`provider-card-${provider.id}`}
+      aria-busy={isBusy || undefined}
+    >
       <div className="provider-card__header">
         <div>
           <h2>{provider.name}</h2>
@@ -73,17 +104,20 @@ export function ProviderCard({
           {onRefresh ? (
             <button
               type="button"
-              className="button-secondary button-compact"
-              onClick={onRefresh}
-              disabled={isRefreshing}
+              className="button-secondary button-compact provider-card__refresh"
+              onClick={() => onRefresh(provider.id)}
+              aria-busy={isBusy || undefined}
+              title={isBusy ? phaseLabel : undefined}
               data-testid={`provider-refresh-${provider.id}`}
             >
-              {isRefreshing ? t.providerCard.refreshing : t.providerCard.refresh}
+              {phase === "queued" ? t.providerCard.queued : phase === "running" ? t.providerCard.refreshing : t.providerCard.refresh}
             </button>
           ) : null}
         </div>
       </div>
-      {provider.error ? (
+      {missingDataError ? (
+        <p className="provider-error">{t.globalStatus.refreshFailed(provider.name)}</p>
+      ) : provider.error ? (
         <p className="provider-error">
           {effectiveStatus === "stale"
             ? t.providerCard.showingCachedDataPrefix
@@ -93,7 +127,9 @@ export function ProviderCard({
       ) : null}
       {statusOpen ? <StatusDetails error={provider.error} diagnostics={provider.diagnostics} /> : null}
       <div className="window-list">
-        {visibleWindows.length > 0 ? (
+        {placeholder ? (
+          <PendingQuotaWindow providerId={provider.id} phase={phase} hint={isBusy ? phaseLabel : null} />
+        ) : visibleWindows.length > 0 ? (
           visibleWindows.map((window) => (
             <QuotaWindowRow
               key={window.id}
@@ -119,6 +155,36 @@ export function ProviderCard({
       ) : null}
     </article>
   );
+});
+
+/**
+ * Local placeholder for an instance without accepted data: unknown values
+ * ("—"), no progress bar and no percentage, with the same lines as a real
+ * window so the card keeps its height when the data arrives.
+ */
+function PendingQuotaWindow({
+  providerId,
+  phase,
+  hint
+}: {
+  providerId: string;
+  phase: RefreshInstancePhase;
+  hint: string | null;
+}) {
+  return (
+    <section
+      className="quota-window quota-window--unknown quota-window--pending"
+      data-testid={`quota-row-${providerId}-pending`}
+      data-phase={phase}
+    >
+      <div className="quota-window__meta">
+        <strong>{PENDING_VALUE}</strong>
+        <span>{PENDING_VALUE}</span>
+      </div>
+      <div className="quota-window__details">{hint ?? PENDING_VALUE}</div>
+      <div className="progress-block quota-window__placeholder-track" aria-hidden="true" />
+    </section>
+  );
 }
 
 function QuotaWindowRow({
@@ -131,7 +197,7 @@ function QuotaWindowRow({
   providerId: string;
   providerName: string;
   window: QuotaWindow;
-  displayMode: "remaining" | "used";
+  displayMode: DisplayMode;
   lowQuotaWarningThreshold: number;
 }) {
   const { t } = useI18n();

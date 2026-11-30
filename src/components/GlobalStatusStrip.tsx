@@ -7,20 +7,28 @@ type GlobalStatusStripProps = {
   refreshIntervalSeconds?: number;
   refreshedAt?: string | null;
   lowQuotaWarningThreshold?: number;
+  /**
+   * The refresh view subscription is degraded (the last authoritative read or
+   * the listener failed): the numbers shown are the last known ones, so the
+   * strip says so instead of pretending they are live.
+   */
+  degraded?: boolean;
 };
 
 export function GlobalStatusStrip({
   providers,
   refreshIntervalSeconds = 300,
   refreshedAt,
-  lowQuotaWarningThreshold = 20
+  lowQuotaWarningThreshold = 20,
+  degraded = false
 }: GlobalStatusStripProps) {
   const { t } = useI18n();
+  const prefix = degraded ? t.providerCard.showingCachedDataPrefix : "";
 
   if (providers.length === 0) {
     return (
       <section className="global-status global-status--empty" data-testid="global-status-strip">
-        {t.globalStatus.noProviders}
+        {prefix}{t.globalStatus.noProviders}
       </section>
     );
   }
@@ -36,7 +44,7 @@ export function GlobalStatusStrip({
   if (error) {
     return (
       <section className="global-status global-status--error" data-testid="global-status-strip">
-        {t.globalStatus.refreshFailed(error.provider.name)}
+        {prefix}{t.globalStatus.refreshFailed(error.provider.name)}
       </section>
     );
   }
@@ -51,7 +59,7 @@ export function GlobalStatusStrip({
 
     return (
       <section className="global-status global-status--warning" data-testid="global-status-strip">
-        {t.globalStatus.needsAttention(
+        {prefix}{t.globalStatus.needsAttention(
           warning.provider.name,
           window ? t.globalStatus.belowThreshold(window.label, lowQuotaWarningThreshold) : undefined
         )}
@@ -62,14 +70,14 @@ export function GlobalStatusStrip({
   if (stale) {
     return (
       <section className="global-status global-status--stale" data-testid="global-status-strip">
-        {t.globalStatus.dataStale(stale.provider.name)}
+        {prefix}{t.globalStatus.dataStale(stale.provider.name)}
       </section>
     );
   }
 
   return (
     <section className="global-status" data-testid="global-status-strip">
-      {t.globalStatus.summary(
+      {prefix}{t.globalStatus.summary(
         providers.length,
         formatShortDateTime(refreshedAt) ?? t.globalStatus.recently,
         refreshIntervalSeconds

@@ -4,7 +4,13 @@ import { visibleAppVersion } from "../lib/appVersion";
 type HeaderProps = {
   activeView: "overview" | "settings" | "events";
   appVersion: string;
-  isLoading: boolean;
+  /**
+   * True while any refresh round is still running. The button keeps the
+   * existing busy look, but stays enabled: a click while a round is active
+   * joins it through the shared coordinator instead of starting a second run,
+   * and never blocks the other header actions.
+   */
+  isRefreshing: boolean;
   onOpenOverview: () => void;
   onOpenEvents: () => void;
   onRefresh: () => void;
@@ -15,7 +21,7 @@ type HeaderProps = {
 export function Header({
   activeView,
   appVersion,
-  isLoading,
+  isRefreshing,
   onOpenOverview,
   onOpenEvents,
   onRefresh,
@@ -62,12 +68,13 @@ export function Header({
         </button>
         <button
           type="button"
-          className={`button-refresh${isLoading ? " button-refresh--busy" : ""}`}
+          data-testid="global-refresh"
+          className={`button-refresh${isRefreshing ? " button-refresh--busy" : ""}`}
           onClick={onRefresh}
-          disabled={isLoading}
+          aria-busy={isRefreshing || undefined}
         >
           <span className="button-refresh__text">
-            {isLoading ? t.header.refreshing : t.header.refresh}
+            {isRefreshing ? t.header.refreshing : t.header.refresh}
           </span>
         </button>
         <button
