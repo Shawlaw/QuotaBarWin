@@ -32,6 +32,8 @@ In the portable release, `QuotaBarWin.Cli.exe` is next to `QuotaBarWin.exe`. Bot
 
 With `--provider ID --refresh`, the CLI refreshes only that instance. It refreshes every enabled Provider only when `--provider` is omitted.
 
+`--refresh` shares the desktop app's refresh pipeline: if the desktop app is refreshing right now, the CLI waits for it to finish and then starts its own refresh from the latest snapshot on disk, so it never overwrites what the other process just wrote with older data. The desktop app's cache reads (tray popup, main window, `GET /v1/snapshot`) never wait for the CLI.
+
 Use `--config C:\path\config.quotaBarWin.json` to select an explicit local config, for example in an isolated test environment. Do not pass tokens, cookies, API keys, or proxy credentials on the command line. Continue to use the existing `${secret:...}`, `${env:...}`, and `${file:...}` configuration mechanisms.
 
 ## Suspicious quota confirmation

@@ -2,6 +2,20 @@
 
 This file records user-visible changes in QuotaBarWin. Simplified Chinese counterpart: [CHANGELOG.md](CHANGELOG.md).
 
+## [1.10.0] - 2026-12-01
+
+### Changed
+
+- Multiple accounts now refresh concurrently (up to 8 at a time) and each account shows its new quota as soon as it finishes, instead of waiting for the slowest one. Opening the tray popup or the main window shows the cached quota immediately; screenshots, scrolling, and settings stay usable while a refresh is running.
+- A timeout, expired credential, or crashing script on one account no longer delays the others; the failing account keeps its cached quota and original update time and is marked as stale.
+- Changing an account's credentials, proxy, or Provider source now drops that account's old data and fetches it again right away, so the previous account's quota is never shown as the new one.
+- CLI and Local API arguments, output, and exit codes are unchanged; a standalone CLI waits for a running desktop refresh to finish and then refreshes from the latest snapshot.
+
+### Fixed
+
+- Providers that use an external runtime (`node`, `python`, `pwsh`, `bash`, …) now terminate the whole child process tree on timeout instead of hanging the refresh when a grandchild keeps the output pipes open.
+- Concurrent Providers no longer lose log lines.
+
 ## [1.9.1] - 2026-11-19
 
 ### Changed

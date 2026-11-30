@@ -32,6 +32,8 @@ English version: [`cli.en.md`](cli.en.md)。
 
 传入 `--provider ID --refresh` 时，CLI 只刷新该实例；不传 `--provider` 才刷新所有已启用提供方。
 
+`--refresh` 与桌面程序共用同一套刷新流程：如果桌面程序此刻正在刷新，CLI 会等待它完成，然后以磁盘上最新的快照为基线开始自己的刷新，不会用旧数据覆盖另一个进程刚写入的结果。桌面程序读取缓存（托盘弹窗、主窗口、`GET /v1/snapshot`）不会等待 CLI。
+
 可选 `--config C:\path\config.quotaBarWin.json` 使用明确的本地配置文件，方便隔离测试环境。不要在命令行中传入 token、cookie、API key 或代理凭据；仍应使用已有的 `${secret:...}`、`${env:...}` 和 `${file:...}` 配置方式。
 
 ## 异常额度确认

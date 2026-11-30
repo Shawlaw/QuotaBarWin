@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "appVersion": "1.9.1",
+  "appVersion": "1.10.0",
   "registryUrl": "https://raw.githubusercontent.com/Shawlaw/QuotaBarWin/main/examples/remote-providers/registry.json",
   "providers": [
     {

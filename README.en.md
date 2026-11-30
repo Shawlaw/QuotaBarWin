@@ -32,7 +32,7 @@ Default documentation is Simplified Chinese: [README.md](README.md).
 
 - Platform: **Windows**
 - Distribution: **portable zip + single exe**
-- Current version: **v1.9.1**
+- Current version: **v1.10.0**
 - Stack: Tauri 2, Rust 2021, React 19, TypeScript, Vite
 - Current config schema version: **29**
 
@@ -197,6 +197,7 @@ The CLI can also validate Provider configuration, manifest, source checksum, and
 - Shows quota windows, remaining usage, reset times, status, and progress bars per Provider.
 - Includes a local HTTP API and a JSON CLI for agents and scripts, with refresh, cached reads, and remaining-percent threshold decisions.
 - Supports per-Provider manual refresh and global interval-based auto refresh. If a refresh fails, the app keeps displaying any cached quota and marks it as stale.
+- Providers refresh concurrently (up to 8 at a time) and each account updates as soon as it finishes. Opening the tray popup or the main window shows the cached quota immediately instead of waiting for the whole batch; screenshots, scrolling, and settings stay usable during a refresh. Changing an account's credentials or Provider source drops that account's old data and fetches it again right away.
 - In-app event history records app starts/updates, quota resets/unexpected recoveries/exhaustion/low quota, and Provider failures/recoveries; stored locally, filterable, and clearable.
 - Supports event notifications via Windows toasts (body includes the event time) and webhooks (JSON POST, with an optional custom body template), with per-event-type selection and a test-notification button.
 - Includes Windows tray integration, hidden startup, single-instance behavior, and a resizable tray popup.

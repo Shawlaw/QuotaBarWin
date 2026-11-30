@@ -1,6 +1,6 @@
 # 刷新管线架构（v1.10.0 起）
 
-本文描述 QuotaBarWin 后端刷新管线的逻辑边界与冻结契约：并发单位、所有权、代际（generation）、修订号（revision）、票据（ticket）生命周期、锁顺序、事件接口以及与既有 CLI / Local API / 通知的兼容规则。前端通过 `refresh-view-updated` 事件与 `get_refresh_view` / `request_refresh` 命令消费同一权威视图。
+本文描述 QuotaBarWin 后端刷新管线的逻辑边界与冻结契约：并发单位、所有权、代际（generation）、修订号（revision）、票据（ticket）生命周期、锁顺序、事件接口以及与既有 CLI / Local API / 通知的兼容规则。前端通过 `refresh-view-updated` 事件与 `get_refresh_view` / `request_refresh` 命令消费同一权威视图。英文对照版见 [refresh-pipeline.en.md](refresh-pipeline.en.md)。
 
 设计核心：**Cache First + Bounded Concurrent Fetch + Per-Provider Atomic Commit + Revision-aware Reactive UI**。
 
@@ -60,7 +60,7 @@ read_view() -> RefreshView            只读、无网络、不等文件锁
 on_completion(flight, outcome)        每个 worker 结束时立即调用，不等待其他实例
 ```
 
-- `scope`：`All`（冻结目标 = 当前全部已启用实例）或 `Single(instanceId)`。`reason`：`manual`、`scheduled`、`presentation`（托盘展示）、`api`。
+- `scope`：`All`（冻结目标 = 当前全部已启用实例）或 `Single(instanceId)`。`reason`：`manual`、`scheduled`、`api`（仅作记录；托盘展示经 `request_refresh` 到达，按 manual 处理并加入活跃轮次）。
 - **同代际 single-flight**：目标实例若已有同 generation 的 queued/running flight，则新票据只挂接等待者，不再调度；`all+all`、`all+one`、`one+all`、`tray+timer+api` 的组合对同一实例至多一个实际执行。
 - **旧代际运行中**：新代际任务最多一个待运行（queued），必须等旧 worker 真正退出后才能开始；同一实例绝不并行执行。
 - **presentation 加入活跃轮次**：托盘展示到达时若存在未结束的全量轮次，则只挂接该轮次，已完成的实例不得再次入队；若没有活跃轮次，则按既有节奏发起新的全量轮次（不新增 TTL）。
@@ -82,7 +82,7 @@ on_completion(flight, outcome)        每个 worker 结束时立即调用，不�
 
 ## 6. 锁顺序与跨进程
 
-**锁顺序（冻结）**——两条独立链，状态锁永不出现在提交链中：
+**锁顺序（冻结）**——状态锁只能在 commit 锁**之后**取得，永不反向：
 
 ```
 链 A（登记/派发/记帐）：owner 文件锁（整轮持有；获取时不持有任何其他锁）

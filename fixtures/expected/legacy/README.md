@@ -100,7 +100,7 @@ with `{"exitCode": N, "stderrEmpty": true}`.
 | `cli-check-invalid-threshold.json` | `check --config <CFG> --min-remaining-percent 200 --cached` | 64 | `invalid_arguments`, "--min-remaining-percent must be a number from 0 through 100" (fails during parsing; no config access) |
 | `cli-get-refresh-and-cached.json` | `get --refresh --cached --config <CFG>` | 64 | `invalid_arguments`, "--refresh and --cached cannot be used together" |
 | `cli-get-usage.json` | `get --bogus-flag` | 64 | `invalid_arguments`, "Unknown option: --bogus-flag" |
-| `cli-version.txt` | `--version` | 0 | `QuotaBarWin CLI 1.9.1(fc3bea3)`. Embeds the build's git short hash (`build.rs`, `git rev-parse --short=7 HEAD`), so it changes with every commit and must be regenerated on version bumps; it is deliberately not normalized |
+| `cli-version.txt` | `--version` | 0 | `QuotaBarWin CLI 1.10.0(6ee2b69)` (regenerated for the 1.10.0 version bump; every other golden in this set is v1.9.1 baseline output). Embeds the build's git short hash (`build.rs`, `git rev-parse --short=7 HEAD`), so it changes with every commit and must be regenerated on version bumps; it is deliberately not normalized |
 | `cli-help.txt` | `--help` | 0 | verbatim help text (LF, trailing newline) |
 
 Exit codes are documented in `docs/cli.en.md`; they were not changed by this task.
