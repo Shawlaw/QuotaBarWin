@@ -39,7 +39,8 @@
 
 | 变更 | generation | 对已接受数据的影响 |
 |---|---|---|
-| 纯展示变更（顺序、名称、颜色、隐藏窗口、label 覆盖、托盘/截图开关、语言、主题、通知设置） | 不变 | 立即按当前配置重新投影，网络任务不受影响，旧结果不得回写旧展示配置 |
+| 纯展示变更（顺序、名称、颜色、缩小/重排隐藏窗口、label 覆盖、托盘/截图开关、语言、主题、通知设置） | 不变 | 立即按当前配置重新投影，网络任务不受影响，旧结果不得回写旧展示配置 |
+| `visibleWindowIds` **扩大**（重新显示此前被运行器丢弃的窗口） | +1 | 保留行并标记 `stale`：在途任务没有该窗口的数据，必须重新获取 |
 | `envVars`、`version`、`manifestUrl`、`sourceUrl`、`providerDir`、`runtime`、`resolvedRuntime`、`trustedChecksum`、凭据文件元数据变化（**身份集**） | +1 | 丢弃该实例已接受的行（显示未知，直到新代际结果被接受）；新代际完成前旧缓存不得冒充新账号 |
 | 仅 `proxyUrl`、`timeoutSeconds`、全局 `networkProxy` 变化 | +1 | 保留行，实例标记 `stale`，等待新代际结果 |
 | 删除 / 禁用 | 保留计数（tombstone） | 行不再投影；禁用项不发网络请求 |
@@ -81,14 +82,20 @@ on_completion(flight, outcome)        每个 worker 结束时立即调用，不�
 
 ## 6. 锁顺序与跨进程
 
-**锁顺序（冻结）**：
+**锁顺序（冻结）**——两条独立链，状态锁永不出现在提交链中：
 
 ```
-owner 文件锁（整轮持有；获取时不持有任何其他锁）
+链 A（登记/派发/记帐）：owner 文件锁（整轮持有；获取时不持有任何其他锁）
   → coordinator 状态锁（短；绝不跨越文件锁获取、Provider 执行、磁盘写入、网络、通知）
-    → commit 锁 → CONFIG_WRITE_MUTEX（短；重读配置校验）→ store 锁
-    → store 锁（读视图 / writer 克隆最新值，短）
+      → store 锁（读视图 / 更新 phase，短）
+
+链 B（提交）：commit 锁（保证 commit 顺序）
+  → CONFIG_WRITE_MUTEX（短；重读磁盘配置校验）→ store 锁（sync + merge + 分配 revision）
+  → 释放 CONFIG_WRITE_MUTEX / store 锁后，仍在 commit 锁内按顺序入队 writer 与事件记录
+  → 之后才重新取得状态锁做 round/ticket 记帐与通知
 ```
+
+状态锁与 commit 锁从不嵌套：提交线程在进入链 B 之前必须已释放状态锁；读写 store 时若同时需要状态锁，只能按"状态锁 → store 锁"的顺序。
 
 既有 `provider_op_lock` 规则不变（portable → provider → config；不在 provider 锁内做网络 I/O），只在 runner 执行内部短暂获取，此时不持有 coordinator/commit/store 锁。
 
@@ -96,7 +103,9 @@ owner 文件锁（整轮持有；获取时不持有任何其他锁）
 - **外进程基线**：CLI 是独立进程，获锁后天然从磁盘读取最新基线；GUI 每次取得所有权时比较磁盘缓存的 `(len, mtime)` 与自己上次写入的戳记，不一致即从磁盘重建 store（owner 按精确 id 规则），绝不以进程内旧 cache 覆盖另一进程结果。
 - **缓存读取不等待**：`get_cached_snapshot` / `get_refresh_view` / Local API `GET /v1/snapshot` 只读内存或原子发布的磁盘文件。
 - **持久化**：保留 `last_snapshot.quotaBarWin.json` 路径与 schema；单 writer 按 revision 顺序写入，可合并未落盘的相邻 revision 到最新完整值，禁止回退；临时文件名唯一，`rename` 直接替换（Windows `MoveFileEx REPLACE_EXISTING`）；失败保留旧完整文件并记录脱敏错误，按原有错误语义重试/最终 flush；快结果在慢任务运行期间即落盘。
-- **配置写入**：所有既有写入口继续使用 `CONFIG_WRITE_MUTEX`；提交校验与之互斥，因此无需新的跨进程配置锁（独立 CLI 对配置的写入仅发生在获锁之后）。
+- **紧急落盘**：当某实例的行因身份集变更、删除或禁用被丢弃时（`ConfigSync.urgent`），协调器在发布新视图前**同步**等待 writer 刷到该 revision（非 UI 线程、有界超时）。这样旧账号的行不会在下次冷启动时按精确 id 规则被重新认领。残余风险：进程在"配置已保存、紧急落盘尚未完成"的毫秒窗口内崩溃；本版不引入 sidecar，该窗口记录为已知限制。
+- **配置写入**：GUI 内所有写入口继续使用 `CONFIG_WRITE_MUTEX`；提交校验与之互斥，构成共同线性化点。独立 CLI 在**未持有刷新文件锁**时也可能通过 `load_or_create_config` 创建/迁移/重置配置文件（一次性 temp+rename 原子替换）；提交校验在 `CONFIG_WRITE_MUTEX` 下重读磁盘，因此不会出现"校验与写入之间被插入"的交错，但 CLI 的这类写入不与 GUI 的 generation 同步信号协调——下一次 `request`/`read_view`/提交时的 `sync_config` 会补齐。这是已知残余，不是 P0 阻塞。
+- **同一协调器**：独立 CLI 在自己的进程内运行**同一个** `RefreshCoordinator`（发布器为空实现），旧的 `build_app_snapshot_from_config_path` / `refresh_provider_from_config_path` 仅作为 wrapper 保留，不存在第二套 fetch 逻辑。
 
 ## 7. 事件与通知
 

@@ -1034,6 +1034,7 @@ mod tests {
         let sink = MemoryEventSink::new();
         let transition = |instance_id: &str, revision: u64| Transition {
             context_key: "ctx".to_string(),
+            config_path: std::path::PathBuf::from("ctx/config.json"),
             instance_id: instance_id.to_string(),
             generation: 1,
             outcome: TerminalOutcome::Accepted,
