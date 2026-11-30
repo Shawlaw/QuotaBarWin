@@ -112,6 +112,10 @@ const mocks = vi.hoisted(() => {
     hideMainWindow: vi.fn(async () => undefined),
     getProviderPresets: vi.fn(async () => []),
     getTrayPopupPresentationId: vi.fn(async () => 0),
+    // Read at module load by the shared refresh view store (TrayPopup imports it).
+    getRefreshView: vi.fn(async () => null),
+    requestRefresh: vi.fn(async () => null),
+    listenRefreshViewUpdated: vi.fn(async () => () => undefined),
     listLocalApiNetworkInterfaces: vi.fn(() => new Promise<never>(() => undefined)),
     listenForRefreshRequests: vi.fn(async (callback) => {
       listeners.refreshRequested = callback;

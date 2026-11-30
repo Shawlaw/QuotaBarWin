@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import {
   dismissAppUpdateNotice,
   getAppUpdateStatus,
   getAppVersion,
-  getCachedSnapshot,
   getConfig,
   getTrayPopupPresentationId,
   hideCurrentWindow,
@@ -13,7 +12,6 @@ import {
   listenForAppUpdateStatus,
   listenForTrayPopupShown,
   resetTrayPopupSize,
-  refreshSnapshot,
   setTrayPopupAutoHeight,
   showApplicationUpdate,
   showMainWindow,
@@ -29,21 +27,31 @@ import {
   formatQuotaReset,
   formatQuotaResetTooltip,
   formatShortDateTime,
-  windowStatus
+  windowStatus,
+  type DisplayMode
 } from "../lib/providerStatus";
-import type { AppConfig, AppSnapshot, AppTheme, ProviderSnapshot } from "../types";
+import { isRefreshActive } from "../lib/refreshView";
+import { refreshViewStore, useRefreshView, type RefreshViewStore } from "../lib/refreshViewStore";
+import type { AppConfig, AppTheme, ProviderSnapshot, RefreshInstancePhase } from "../types";
 import {
   captureTrayImageToClipboard,
+  projectTrayEntries,
   stageTrayElementCapture,
   stageTrayGroupCapture,
+  TRAY_PENDING_PLACEHOLDER,
   type StagedTrayCapture,
 } from "../lib/traySnapshot";
 import { useI18n } from "../i18n";
+import type { I18nCatalog } from "../i18n/catalog";
 import { ProgressBar } from "./ProgressBar";
 import { AppUpdateNotice } from "./AppUpdateNotice";
 
 const TRAY_POPUP_AUTO_MIN_HEIGHT = 300;
 const TRAY_POPUP_AUTO_MAX_HEIGHT = 640;
+// Re-measure the content after this debounce. A burst of progressive commits
+// resolves into one measurement, and the native resize command is still only
+// issued when the measured height actually changed.
+const TRAY_POPUP_AUTO_HEIGHT_DEBOUNCE_MS = 60;
 const TITLE_DRAG_START_DISTANCE = 4;
 
 type ProviderIssue = {
@@ -108,6 +116,18 @@ function shouldAutoSizeTrayPopup(config: AppConfig | null): boolean {
   return config?.trayPopupSize == null;
 }
 
+function refreshHintFor(phase: RefreshInstancePhase, t: I18nCatalog): string | null {
+  if (phase === "running") {
+    return t.providerCard.refreshing;
+  }
+
+  if (phase === "queued") {
+    return t.providerCard.queued;
+  }
+
+  return null;
+}
+
 // The popup webview is reused across presentations: WebView2 restores DOM focus
 // to the element that held focus when the popup was hidden. If that element is
 // an action button and keyboard focus mode is active (for example after hiding
@@ -140,44 +160,197 @@ function CameraIcon() {
   );
 }
 
-type TrayPopupProps = {
-  onThemeChange?: (theme: AppTheme) => void;
+type TrayProviderGroupProps = {
+  /** Identity is stable while the row content is unchanged, which is what lets this card skip re-rendering. */
+  provider: ProviderSnapshot;
+  /** Progress of the owning instance; `queued`/`running` draw the small refresh hint. */
+  phase: RefreshInstancePhase;
+  /** No accepted row yet: the card draws a local "—" placeholder instead of quota windows. */
+  pending: boolean;
+  displayMode: DisplayMode;
+  lowQuotaWarningThreshold: number;
+  showCopyButton: boolean;
+  copyDisabled: boolean;
+  copyBusy: boolean;
+  onCopy: (providerId: string) => void;
+  onRegister: (providerId: string, element: HTMLElement | null) => void;
+  t: I18nCatalog;
 };
 
-export function TrayPopup({ onThemeChange = () => undefined }: TrayPopupProps) {
+/**
+ * One Provider card. Every prop is compared by value (or keeps its identity
+ * while nothing changed), so a commit that only touched another Provider
+ * leaves this card untouched: no re-render, no DOM change, no layout jump.
+ */
+const TrayProviderGroup = memo(function TrayProviderGroup({
+  provider,
+  phase,
+  pending,
+  displayMode,
+  lowQuotaWarningThreshold,
+  showCopyButton,
+  copyDisabled,
+  copyBusy,
+  onCopy,
+  onRegister,
+  t
+}: TrayProviderGroupProps) {
+  const articleRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    onRegister(provider.id, articleRef.current);
+    return () => onRegister(provider.id, null);
+  }, [provider.id, onRegister]);
+
+  const providerStatus = calculateProviderStatus(provider, lowQuotaWarningThreshold);
+  const refreshHint = refreshHintFor(phase, t);
+  // A first fetch in flight is "unknown" by definition; the hint already says
+  // so, so only a settled (failed) placeholder wears a status badge.
+  const showStatus = providerStatus !== "ok" && !(pending && phase !== "idle");
+  const errorDetail = provider.error?.trim() || null;
+  const statusTitle = errorDetail
+    ? provider.status === "stale"
+      ? `${t.providerCard.showingCachedDataPrefix}${errorDetail}`
+      : errorDetail
+    : undefined;
+
+  return (
+    <article
+      className="tray-popup__provider-group"
+      data-refresh-phase={phase}
+      data-testid={`tray-popup-provider-${provider.id}`}
+      ref={articleRef}
+    >
+      <header className="tray-popup__provider-header">
+        <strong>{provider.name}</strong>
+        <div className="tray-popup__provider-actions">
+          {showCopyButton ? (
+            <button
+              aria-label={t.tray.copyProvider(provider.name)}
+              aria-busy={copyBusy}
+              className="button-compact button-ghost tray-popup__copy-provider"
+              type="button"
+              disabled={copyDisabled}
+              onClick={() => onCopy(provider.id)}
+              data-testid={`tray-popup-copy-${provider.id}`}
+              data-html2canvas-ignore
+              title={t.tray.copyProvider(provider.name)}
+            >
+              <CameraIcon />
+            </button>
+          ) : null}
+          {refreshHint ? (
+            <span className="tray-popup__refresh-hint" title={refreshHint}>
+              {refreshHint}
+            </span>
+          ) : null}
+          {showStatus ? (
+            <span className={`status status--${providerStatus}`} title={statusTitle}>
+              {t.tray.status[providerStatus]}
+            </span>
+          ) : null}
+        </div>
+      </header>
+      <div className="tray-popup__provider-windows">
+        {provider.windows.length === 0 ? (
+          <section
+            className="tray-popup__window tray-popup__window--placeholder"
+            data-testid={`tray-popup-window-${provider.id}-pending`}
+          >
+            <p className="tray-popup__placeholder">{TRAY_PENDING_PLACEHOLDER}</p>
+          </section>
+        ) : (
+          provider.windows.map((window) => {
+            const quotaStatus = windowStatus(window, lowQuotaWarningThreshold);
+            const displayedPercent = displayPercentForWindow(window, displayMode);
+            const remainingPercent =
+              window.remainingPercent ??
+              (window.usedPercent !== null && window.usedPercent !== undefined
+                ? 100 - window.usedPercent
+                : null);
+            const now = new Date();
+            const resetText = formatQuotaReset(window, now, t);
+            const resetTooltip = formatQuotaResetTooltip(window, now);
+            const amountDetail = formatAmountDetail(window);
+            return (
+              <section
+                className="tray-popup__window"
+                data-testid={`tray-popup-window-${provider.id}-${window.id}`}
+                key={window.id}
+                title={amountDetail ?? undefined}
+              >
+                <div className="tray-popup__window-title">
+                  <strong>{window.label}</strong>
+                  <span>{formatDisplayValue(window, displayMode, t)}</span>
+                </div>
+                <ProgressBar
+                  percent={displayedPercent}
+                  opacityPercent={remainingPercent}
+                  label={`${provider.name} ${window.label} ${displayMode}`}
+                  tone={windowProgressTone(providerStatus, quotaStatus)}
+                />
+                {resetText ? <p title={resetTooltip ?? undefined}>{resetText}</p> : null}
+              </section>
+            );
+          })
+        )}
+      </div>
+    </article>
+  );
+});
+
+type TrayPopupProps = {
+  onThemeChange?: (theme: AppTheme) => void;
+  /** Shared RefreshView store of this webview; tests inject one backed by fake IPC. */
+  refreshStore?: RefreshViewStore;
+};
+
+export function TrayPopup({
+  onThemeChange = () => undefined,
+  refreshStore = refreshViewStore
+}: TrayPopupProps) {
   const { language, t } = useI18n();
+  // Single authoritative source: the shared RefreshView. There is no local
+  // snapshot state, nothing waits for a whole refresh round, and the hook's
+  // `start()` owns the only `refresh-view-updated` listener of this popup.
+  const view = useRefreshView(refreshStore);
   const popupRef = useRef<HTMLElement | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
-  const contentRef = useRef<HTMLDivElement | null>(null);
+  const contentInnerRef = useRef<HTMLDivElement | null>(null);
   const providerGroupsRef = useRef<HTMLElement | null>(null);
   const providerRefs = useRef(new Map<string, HTMLElement>());
   const captureInFlight = useRef<string | null>(null);
   const captureFeedbackTimer = useRef<number | null>(null);
-  const refreshInFlight = useRef(false);
-  const lastHandledPresentationId = useRef(0);
+  // Presentation ids that already ran their presentation. Whichever of the
+  // `tray-popup-shown` event or the focus fallback sees a new id first performs
+  // it exactly once: one authoritative read and one refresh ticket per id.
+  const lastRequestedPresentationId = useRef(0);
   const lastRequestedAutoHeight = useRef<number | null>(null);
+  const scheduleAutoHeightRef = useRef<() => void>(() => undefined);
   const pendingTitleDrag = useRef<TitleDragStart | null>(null);
   const appUpdateStatusRevisionRef = useRef(0);
-  const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
+  // Rows of the last committed view, keyed by id: restores the identity of
+  // unchanged rows so their memoized cards skip re-rendering.
+  const rowIdentities = useRef<ReadonlyMap<string, ProviderSnapshot>>(new Map());
   const [config, setConfig] = useState<AppConfig | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
   const [hasSessionManualSize, setHasSessionManualSize] = useState(false);
   const [appUpdateInfo, setAppUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const [appUpdateNoticeSequence, setAppUpdateNoticeSequence] = useState(0);
   const [capturingTarget, setCapturingTarget] = useState<string | null>(null);
   const [captureFeedback, setCaptureFeedback] = useState<CaptureFeedback | null>(null);
 
-  const syncCachedSnapshot = useCallback(async () => {
-    try {
-      const cached = await getCachedSnapshot();
-      if (cached) {
-        setSnapshot(cached);
-      }
-      return cached;
-    } catch {
-      return null;
-    }
-  }, []);
+  const revalidate = useCallback(() => {
+    void refreshStore.revalidate();
+  }, [refreshStore]);
+
+  // Registers a ticket only: it joins the active round on the backend and
+  // never blocks the popup. A rejection is the backend's error string and is
+  // not worth disturbing the cached view for.
+  const requestRefreshAll = useCallback(() => {
+    void refreshStore.requestRefresh({ scope: "all" }).catch((error: unknown) => {
+      console.debug("[tray] request_refresh rejected", error instanceof Error ? error.message : error);
+    });
+  }, [refreshStore]);
 
   const syncAppUpdateStatus = useCallback(async () => {
     const requestRevision = appUpdateStatusRevisionRef.current + 1;
@@ -192,57 +365,35 @@ export function TrayPopup({ onThemeChange = () => undefined }: TrayPopupProps) {
     }
   }, []);
 
-  const loadSnapshot = useCallback(async () => {
-    if (refreshInFlight.current) {
-      return;
-    }
-
-    refreshInFlight.current = true;
-    setIsLoading(true);
-    try {
-      await syncCachedSnapshot();
-      setSnapshot(await refreshSnapshot());
-    } catch {
-      setSnapshot(await syncCachedSnapshot());
-    } finally {
-      refreshInFlight.current = false;
-      setIsLoading(false);
-    }
-  }, [syncCachedSnapshot]);
-
   const refreshForPresentation = useCallback((presentationId: number) => {
-    if (
-      !Number.isFinite(presentationId) ||
-      presentationId <= lastHandledPresentationId.current
-    ) {
+    if (!Number.isFinite(presentationId) || presentationId <= lastRequestedPresentationId.current) {
       return;
     }
 
-    lastHandledPresentationId.current = presentationId;
+    lastRequestedPresentationId.current = presentationId;
     blurStalePopupFocus();
     void getConfig().then(setConfig).catch(() => undefined);
     void syncAppUpdateStatus();
-    void loadSnapshot();
-  }, [loadSnapshot, syncAppUpdateStatus]);
+    // Draw the cached view first, then ask the backend for a fresh round. Both
+    // answer asynchronously; the popup is already visible with its cached data.
+    revalidate();
+    requestRefreshAll();
+  }, [revalidate, requestRefreshAll, syncAppUpdateStatus]);
 
+  // Focus is the fallback for a missed `tray-popup-shown` event (the webview
+  // may not have been ready yet): it runs the same one-request-per-id
+  // handling, so a presentation never goes by without a round and never gets
+  // two, whichever of show/focus sees the id first.
   const syncTrayPopupPresentation = useCallback(async () => {
     try {
       refreshForPresentation(await getTrayPopupPresentationId());
     } catch {
-      // Focus is only a best-effort fallback for a missed tray-popup-shown event.
+      // Without a presentation id there is nothing to fall back to.
     }
   }, [refreshForPresentation]);
 
   useEffect(() => {
     let isMounted = true;
-
-    void getCachedSnapshot()
-      .then((cached) => {
-        if (isMounted) {
-          setSnapshot(cached);
-        }
-      })
-      .catch(() => undefined);
 
     async function initialize() {
       const loadedConfig = await getConfig();
@@ -309,27 +460,14 @@ export function TrayPopup({ onThemeChange = () => undefined }: TrayPopupProps) {
     return () => {
       unlisten?.();
     };
-  }, [refreshForPresentation, syncTrayPopupPresentation]);
+  }, [refreshForPresentation]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
-    void listenForSnapshotUpdates((updatedSnapshot) => setSnapshot(updatedSnapshot)).then((cleanup) => {
-      unlisten = cleanup;
-    });
-
-    return () => {
-      unlisten?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    void listenForConfigSaved((updatedConfig) => {
-      // Whole-config saves already persisted the new ordering/labels. Re-read
-      // the cached snapshot, which the backend filters with the current
-      // config, instead of waiting for the next Provider refresh.
-      setConfig(updatedConfig);
-      void syncCachedSnapshot();
+    // The legacy completion signal never carries UI state: it only asks the
+    // shared store for one authoritative read.
+    void listenForSnapshotUpdates(() => {
+      void refreshStore.onLegacySignal();
     }).then((cleanup) => {
       unlisten = cleanup;
     });
@@ -337,7 +475,23 @@ export function TrayPopup({ onThemeChange = () => undefined }: TrayPopupProps) {
     return () => {
       unlisten?.();
     };
-  }, [syncCachedSnapshot]);
+  }, [refreshStore]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void listenForConfigSaved((updatedConfig) => {
+      // The backend re-projects the view with the saved ordering/labels right
+      // away; read it instead of waiting for the next Provider refresh.
+      setConfig(updatedConfig);
+      revalidate();
+    }).then((cleanup) => {
+      unlisten = cleanup;
+    });
+
+    return () => {
+      unlisten?.();
+    };
+  }, [revalidate]);
 
   useEffect(() => {
     function onFocus() {
@@ -373,87 +527,122 @@ export function TrayPopup({ onThemeChange = () => undefined }: TrayPopupProps) {
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);
   }, []);
 
+  const snapshot = view?.snapshot ?? null;
   const hasSnapshot = snapshot !== null;
-  const providers = (snapshot?.providers ?? []).filter(
-    (provider) =>
-      config?.providers.find((configuredProvider) => configuredProvider.id === provider.id)?.showInTray !== false
+  // Global refresh indicator: true while any round still has targets that did
+  // not reach a terminal state. Derived from the view, never from a promise.
+  const refreshActive = view !== null && isRefreshActive(view);
+
+  const entries = useMemo(
+    () => projectTrayEntries(view, config, rowIdentities.current),
+    [view, config]
   );
+  useEffect(() => {
+    rowIdentities.current = new Map(entries.map((entry) => [entry.provider.id, entry.provider]));
+  }, [entries]);
+
   const lowQuotaWarningThreshold = config?.lowQuotaWarningThreshold ?? 20;
   const displayMode = config?.displayMode ?? "remaining";
-  const providersWithWindows = providers.filter((provider) => provider.windows.length > 0);
-  const screenshotHiddenIds = new Set(
-    (config?.providers ?? [])
-      .filter((provider) => provider.showInScreenshot === false)
-      .map((provider) => provider.id)
+  const screenshotHiddenIds = useMemo(
+    () =>
+      new Set(
+        (config?.providers ?? [])
+          .filter((provider) => provider.showInScreenshot === false)
+          .map((provider) => provider.id)
+      ),
+    [config]
   );
-  const providersInScreenshot = providersWithWindows.filter(
-    (provider) => !screenshotHiddenIds.has(provider.id)
+  const providersInScreenshot = useMemo(
+    () =>
+      entries
+        .filter((entry) => entry.provider.windows.length > 0 && !screenshotHiddenIds.has(entry.provider.id))
+        .map((entry) => entry.provider),
+    [entries, screenshotHiddenIds]
   );
-  const providerIssues = orderedProviderIssues(providers, lowQuotaWarningThreshold);
+  // A placeholder in flight is not an issue; a placeholder that failed is.
+  const providerIssues = useMemo(
+    () =>
+      orderedProviderIssues(
+        entries
+          .filter((entry) => !entry.pending || entry.provider.status === "error")
+          .map((entry) => entry.provider),
+        lowQuotaWarningThreshold
+      ),
+    [entries, lowQuotaWarningThreshold]
+  );
   const primaryIssue = providerIssues[0] ?? null;
   const refreshedText = formatShortDateTime(snapshot?.refreshedAt);
 
+  const autoSizeEnabled = !hasSessionManualSize && shouldAutoSizeTrayPopup(config);
+
+  // The automatic height follows the measured content, never a snapshot or
+  // state identity. The observer lives as long as the auto-size mode, and
+  // every re-measure is debounced; the native resize command is only issued
+  // when the measured height actually changed, so a pure value change (same
+  // rows, same text lengths) never resizes the window.
   useEffect(() => {
-    if (hasSessionManualSize || !shouldAutoSizeTrayPopup(config)) {
+    if (!autoSizeEnabled) {
       return;
     }
 
-    let frameId = 0;
+    let timer: number | null = null;
     let disposed = false;
 
-    function requestAutoHeight() {
+    function measure() {
+      timer = null;
       if (disposed) {
         return;
       }
 
-      window.cancelAnimationFrame(frameId);
-      frameId = window.requestAnimationFrame(() => {
-        const popup = popupRef.current;
-        const header = headerRef.current;
-        const content = contentRef.current;
-        if (!popup || !header || !content) {
-          return;
-        }
+      const popup = popupRef.current;
+      const header = headerRef.current;
+      const content = contentInnerRef.current;
+      if (!popup || !header || !content) {
+        return;
+      }
 
-        const popupStyle = window.getComputedStyle(popup);
-        const verticalPadding =
-          numericCssValue(popupStyle.paddingTop) + numericCssValue(popupStyle.paddingBottom);
-        const rowGap = numericCssValue(popupStyle.rowGap || popupStyle.gap);
-        const contentStyle = window.getComputedStyle(content);
-        const contentChild = content.firstElementChild;
-        // The scroll container fills the remaining grid row. Its scrollHeight
-        // therefore includes empty viewport space; measure the natural content
-        // child instead so a single quota window can shrink the popup.
-        const contentHeight =
-          (contentChild instanceof HTMLElement
-            ? contentChild.getBoundingClientRect().height
-            : content.scrollHeight) +
-          numericCssValue(contentStyle.paddingTop) +
-          numericCssValue(contentStyle.paddingBottom);
-        const headerHeight = header.getBoundingClientRect().height;
-        const desiredHeight = Math.ceil(
-          verticalPadding + headerHeight + rowGap + contentHeight
-        );
-        const nextHeight = Math.max(
-          TRAY_POPUP_AUTO_MIN_HEIGHT,
-          Math.min(TRAY_POPUP_AUTO_MAX_HEIGHT, desiredHeight)
-        );
+      const popupStyle = window.getComputedStyle(popup);
+      const verticalPadding =
+        numericCssValue(popupStyle.paddingTop) + numericCssValue(popupStyle.paddingBottom);
+      const rowGap = numericCssValue(popupStyle.rowGap || popupStyle.gap);
+      const contentStyle = window.getComputedStyle(content);
+      // The scroll container fills the remaining grid row, so its own box says
+      // nothing about the content. The inner wrapper is sized by its children
+      // and keeps its identity across renders, which makes it both the element
+      // to measure and the element to observe.
+      const contentHeight =
+        content.getBoundingClientRect().height +
+        numericCssValue(contentStyle.paddingTop) +
+        numericCssValue(contentStyle.paddingBottom);
+      const headerHeight = header.getBoundingClientRect().height;
+      const desiredHeight = Math.ceil(verticalPadding + headerHeight + rowGap + contentHeight);
+      const nextHeight = Math.max(
+        TRAY_POPUP_AUTO_MIN_HEIGHT,
+        Math.min(TRAY_POPUP_AUTO_MAX_HEIGHT, desiredHeight)
+      );
 
-        if (
-          lastRequestedAutoHeight.current !== null &&
-          Math.abs(lastRequestedAutoHeight.current - nextHeight) < 1
-        ) {
-          return;
-        }
+      if (
+        lastRequestedAutoHeight.current !== null &&
+        Math.abs(lastRequestedAutoHeight.current - nextHeight) < 1
+      ) {
+        return;
+      }
 
-        lastRequestedAutoHeight.current = nextHeight;
-        void setTrayPopupAutoHeight(nextHeight);
-      });
+      lastRequestedAutoHeight.current = nextHeight;
+      void setTrayPopupAutoHeight(nextHeight);
     }
 
-    requestAutoHeight();
+    function scheduleAutoHeight() {
+      if (disposed || timer !== null) {
+        return;
+      }
+      timer = window.setTimeout(measure, TRAY_POPUP_AUTO_HEIGHT_DEBOUNCE_MS);
+    }
+
+    scheduleAutoHeightRef.current = scheduleAutoHeight;
+    scheduleAutoHeight();
     const resizeObserver =
-      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(requestAutoHeight);
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(scheduleAutoHeight);
     if (resizeObserver) {
       if (headerRef.current) {
         resizeObserver.observe(headerRef.current);
@@ -461,18 +650,36 @@ export function TrayPopup({ onThemeChange = () => undefined }: TrayPopupProps) {
       // Do not observe the scroll container or the browser window: native size
       // changes alter their box size and would feed a user resize back into the
       // automatic-height command.
-      const contentChild = contentRef.current?.firstElementChild;
-      if (contentChild instanceof HTMLElement) {
-        resizeObserver.observe(contentChild);
+      if (contentInnerRef.current) {
+        resizeObserver.observe(contentInnerRef.current);
       }
     }
 
     return () => {
       disposed = true;
-      window.cancelAnimationFrame(frameId);
+      scheduleAutoHeightRef.current = () => undefined;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
       resizeObserver?.disconnect();
     };
-  }, [config, displayMode, hasSessionManualSize, isLoading, snapshot, t]);
+  }, [autoSizeEnabled]);
+
+  // Content that can change the natural height (a committed group, a renamed
+  // Provider, a language switch, the update notice) re-measures. ResizeObserver
+  // covers environments that have it; this also keeps the measurement correct
+  // while the popup window is hidden and the observer is paused.
+  useEffect(() => {
+    scheduleAutoHeightRef.current();
+  }, [view, config, t, appUpdateInfo]);
+
+  const registerProviderRef = useCallback((providerId: string, element: HTMLElement | null) => {
+    if (element) {
+      providerRefs.current.set(providerId, element);
+    } else {
+      providerRefs.current.delete(providerId);
+    }
+  }, []);
 
   function onTitleMouseDown(event: MouseEvent<HTMLElement>) {
     if (event.button !== 0) {
@@ -562,6 +769,9 @@ export function TrayPopup({ onThemeChange = () => undefined }: TrayPopupProps) {
     }, CAPTURE_FEEDBACK_DURATION_MS);
   }
 
+  // Captures always use the values that are on screen right now: nothing here
+  // waits for (or asks for) a refresh, so a screenshot mid-round shows the
+  // current mix of fresh and cached numbers exactly as displayed.
   async function copyProviderCapture(targetKey: string) {
     if (captureInFlight.current) {
       return;
@@ -618,8 +828,24 @@ export function TrayPopup({ onThemeChange = () => undefined }: TrayPopupProps) {
     }
   }
 
+  // Stable callback for the memoized cards; it always reaches the latest
+  // capture closure without making every card re-render on a view change.
+  const copyProviderCaptureRef = useRef(copyProviderCapture);
+  useEffect(() => {
+    copyProviderCaptureRef.current = copyProviderCapture;
+  });
+  const onCopyProvider = useCallback((providerId: string) => {
+    void copyProviderCaptureRef.current(providerId);
+  }, []);
+
   return (
-    <main className="tray-popup" data-testid="tray-popup" ref={popupRef}>
+    <main
+      aria-busy={refreshActive}
+      className="tray-popup"
+      data-refresh-active={refreshActive ? "true" : undefined}
+      data-testid="tray-popup"
+      ref={popupRef}
+    >
       <header className="tray-popup__header" ref={headerRef}>
         <div
           className="tray-popup__titlebar"
@@ -649,14 +875,15 @@ export function TrayPopup({ onThemeChange = () => undefined }: TrayPopupProps) {
                 {t.tray.openMainWindowShort}
               </button>
               <button
+                aria-busy={refreshActive}
                 aria-label={t.tray.refresh}
                 className="button-compact button-secondary tray-popup__action-button"
                 type="button"
-                onClick={() => void loadSnapshot()}
+                onClick={requestRefreshAll}
                 data-testid="tray-popup-refresh"
                 title={t.tray.refresh}
               >
-                {isLoading ? t.tray.refreshingShort : t.tray.refresh}
+                {refreshActive ? t.tray.refreshingShort : t.tray.refresh}
               </button>
               <button
                 aria-label={t.tray.close}
@@ -729,97 +956,39 @@ export function TrayPopup({ onThemeChange = () => undefined }: TrayPopupProps) {
         />
       </header>
 
-      <div className="tray-popup__content" ref={contentRef}>
-        {hasSnapshot && providers.length === 0 ? (
-          <section className="tray-popup__empty">{t.tray.noProviders}</section>
-        ) : null}
+      <div className="tray-popup__content">
+        <div className="tray-popup__content-inner" ref={contentInnerRef}>
+          {hasSnapshot && entries.length === 0 ? (
+            <section className="tray-popup__empty">{t.tray.noProviders}</section>
+          ) : null}
 
-        {providersWithWindows.length > 0 ? (
-          <section
-            className="tray-popup__provider-groups"
-            aria-label={t.tray.quotaWindowsLabel}
-            ref={providerGroupsRef}
-          >
-            {providersWithWindows.map((provider) => {
-              const providerStatus = calculateProviderStatus(provider, lowQuotaWarningThreshold);
-              return (
-                <article
-                  className="tray-popup__provider-group"
-                  data-testid={`tray-popup-provider-${provider.id}`}
-                  key={provider.id}
-                  ref={(element) => {
-                    if (element) {
-                      providerRefs.current.set(provider.id, element);
-                    } else {
-                      providerRefs.current.delete(provider.id);
-                    }
-                  }}
-                >
-                  <header className="tray-popup__provider-header">
-                    <strong>{provider.name}</strong>
-                    <div className="tray-popup__provider-actions">
-                      {screenshotHiddenIds.has(provider.id) ? null : (
-                        <button
-                          aria-label={t.tray.copyProvider(provider.name)}
-                          aria-busy={capturingTarget === provider.id}
-                          className="button-compact button-ghost tray-popup__copy-provider"
-                          type="button"
-                          disabled={capturingTarget !== null}
-                          onClick={() => void copyProviderCapture(provider.id)}
-                          data-testid={`tray-popup-copy-${provider.id}`}
-                          data-html2canvas-ignore
-                          title={t.tray.copyProvider(provider.name)}
-                        >
-                          <CameraIcon />
-                        </button>
-                      )}
-                      {providerStatus !== "ok" ? (
-                        <span className={`status status--${providerStatus}`}>
-                          {t.tray.status[providerStatus]}
-                        </span>
-                      ) : null}
-                    </div>
-                  </header>
-                  <div className="tray-popup__provider-windows">
-                    {provider.windows.map((window) => {
-                      const quotaStatus = windowStatus(window, lowQuotaWarningThreshold);
-                      const displayedPercent = displayPercentForWindow(window, displayMode);
-                      const remainingPercent =
-                        window.remainingPercent ??
-                        (window.usedPercent !== null && window.usedPercent !== undefined
-                          ? 100 - window.usedPercent
-                          : null);
-                      const now = new Date();
-                      const resetText = formatQuotaReset(window, now, t);
-                      const resetTooltip = formatQuotaResetTooltip(window, now);
-                      const amountDetail = formatAmountDetail(window);
-                      return (
-                        <section
-                          className="tray-popup__window"
-                          data-testid={`tray-popup-window-${provider.id}-${window.id}`}
-                          key={window.id}
-                          title={amountDetail ?? undefined}
-                        >
-                          <div className="tray-popup__window-title">
-                            <strong>{window.label}</strong>
-                            <span>{formatDisplayValue(window, displayMode, t)}</span>
-                          </div>
-                          <ProgressBar
-                            percent={displayedPercent}
-                            opacityPercent={remainingPercent}
-                            label={`${provider.name} ${window.label} ${displayMode}`}
-                            tone={windowProgressTone(providerStatus, quotaStatus)}
-                          />
-                          {resetText ? <p title={resetTooltip ?? undefined}>{resetText}</p> : null}
-                        </section>
-                      );
-                    })}
-                  </div>
-                </article>
-              );
-            })}
-          </section>
-        ) : null}
+          {entries.length > 0 ? (
+            <section
+              className="tray-popup__provider-groups"
+              aria-label={t.tray.quotaWindowsLabel}
+              ref={providerGroupsRef}
+            >
+              {entries.map((entry) => (
+                <TrayProviderGroup
+                  key={entry.provider.id}
+                  provider={entry.provider}
+                  phase={entry.phase}
+                  pending={entry.pending}
+                  displayMode={displayMode}
+                  lowQuotaWarningThreshold={lowQuotaWarningThreshold}
+                  showCopyButton={
+                    entry.provider.windows.length > 0 && !screenshotHiddenIds.has(entry.provider.id)
+                  }
+                  copyDisabled={capturingTarget !== null}
+                  copyBusy={capturingTarget === entry.provider.id}
+                  onCopy={onCopyProvider}
+                  onRegister={registerProviderRef}
+                  t={t}
+                />
+              ))}
+            </section>
+          ) : null}
+        </div>
       </div>
       <button
         aria-label={t.tray.resize}
