@@ -74,10 +74,19 @@ Start with these files:
 
 - `README.md` for current user/developer-facing behavior.
 - `README.en.md` only when you need the English version.
-- `src/types.ts` for frontend data contracts.
+- `src/types.ts` for frontend data contracts, including the `RefreshView`
+  envelope (`instances[]` progress, `rounds[]`, monotonic `revision`).
 - `src/lib/api.ts` for Tauri command bindings and browser-preview fallbacks.
-- `src/App.tsx` for app-level refresh, cached snapshot, settings, and tray-view
-  wiring.
+- `src/lib/refreshView.ts` and `src/lib/refreshViewStore.ts` for the shared
+  per-webview refresh view store: the listener-first handshake, the revision
+  reducer (same session/context, strictly greater revision only; a session or
+  context switch is adopted from an authoritative read, never from an event),
+  and the legacy `snapshot-refreshed` signal that only triggers a re-read.
+- `src/App.tsx` and `src/components/TrayPopup.tsx` for the overview and tray
+  UI. Both render `useRefreshView()`; neither sets snapshot state from command
+  results or events directly, refresh buttons register tickets through
+  `request_refresh`, and cards are memoized with row identity restored across
+  envelopes (IPC deserialization yields fresh objects per event).
 - `src-tauri/src/lib.rs` for registered Tauri commands, startup, single
   instance behavior, hidden startup, tray setup, and background scheduler setup.
 - `src-tauri/src/config.rs` for config schema, migration, portable mode, storage
@@ -87,10 +96,30 @@ Start with these files:
   and `src-tauri/src/provider_error.rs` for instance-isolated managed secrets,
   DPAPI at-rest encryption and mode migration, structured setup/save/test
   behavior, rollback, and actionable error categories.
-- `src-tauri/src/quota.rs` for snapshot building, retry, stale fallback,
-  on-disk snapshot cache, and provider dispatch.
+- `docs/refresh-pipeline.md` (and `.en.md`) for the frozen refresh pipeline
+  contract: one `RefreshCoordinator` per process (`refresh_coordinator.rs`)
+  that every refresh entry shares — Tauri commands, the scheduler, the Local
+  API, and the standalone CLI — with per-instance single-flight, a process-wide
+  budget of 8 concurrent Provider runs, tickets, and the cross-process
+  `.refresh.quotaBarWin.lock` owner lease.
+- `src-tauri/src/refresh_runtime.rs` for the production wiring (runner, file
+  ownership gate, snapshot writer, event recorder, Tauri view publisher), the
+  `get_refresh_view` / `request_refresh` commands, the `refresh-view-updated`
+  event, and the shutdown drain. `src-tauri/src/quota.rs` now only holds the
+  snapshot types and the legacy `refresh_snapshot` / `refresh_provider` /
+  `get_cached_snapshot` wrappers over it; there is no second fetch path.
+- `src-tauri/src/snapshot_store.rs` for the authoritative per-context store:
+  row ownership by instance (legacy rows by exact id), per-instance generation
+  (identity-set changes drop the instance's rows, proxy/timeout-only changes
+  mark them stale, `visibleWindowIds` expansion needs fresh data), commit
+  validation against the config re-read under `CONFIG_WRITE_MUTEX`, the
+  monotonic revision, and the legacy/progressive projections.
+- `src-tauri/src/provider_execution.rs` for one instance's execution (the
+  existing retry, non-retryable classification, and stabilization), and
+  `src-tauri/src/refresh_durability.rs` for the single ordered snapshot writer
+  with atomic replace, the owner lease gate, and the transition event recorder.
 - `src-tauri/src/quota_events.rs` and `src-tauri/src/notifications.rs` for the
-  quota event history (edge-triggered detection from stabilized snapshots,
+  quota event history (edge-triggered detection per accepted Provider commit,
   `events.quotaBarWin.json` persistence capped at 200 entries) and notification
   delivery (Windows toast via the `desktop-notify` DeskFoundry crate, which
   owns the HKCU AppUserModelID registration for the portable build; webhook
@@ -239,8 +268,12 @@ Important storage details:
   copies the current config when enabling portable mode.
 - `quotabarwin.log` is written beside the active config and rotates to
   `quotabarwin.log.1`; `logMaxBytes` defaults to `10 * 1024 * 1024`.
-- `last_snapshot.quotaBarWin.json` is written beside the active config. Provider
-  `metadata` is stripped from this disk cache.
+- `last_snapshot.quotaBarWin.json` is written beside the active config by a
+  single ordered writer (atomic temp-file replace) after every accepted
+  Provider commit, not only when a round ends. Provider `metadata` is stripped
+  from this disk cache. A refresh takes the exclusive
+  `.refresh.quotaBarWin.lock` in the same directory for the duration of a
+  round; the standalone CLI waits for it, and cache reads never do.
 - `events.quotaBarWin.json` is written beside the active config and keeps the
   newest 200 recorded quota events. Never write provider `metadata` or secret
   values into it.
@@ -417,6 +450,16 @@ the plaintext storage path.
 - If you touch config migration, test old schema inputs and rollback behavior.
 - If you touch refresh behavior, test stale fallback, disk cache behavior,
   metadata stripping, retry decisions, and single-provider refresh ordering.
+  Pipeline-level tests live next to the coordinator (`refresh_coordinator.rs`
+  for single-flight, budget, tickets and ownership with barrier-based fakes),
+  the store (`snapshot_store.rs` for ownership, generation and revision), and
+  durability (`refresh_durability.rs`, including a real second process for the
+  lock); `refresh_pipeline_tests.rs` and `refresh_live_chain.rs` drive the
+  production pipeline with real child processes, and
+  `fixtures/expected/refresh-view/live` holds envelopes recorded from the real
+  pipeline that the frontend live tests replay. Use latches/barriers, never
+  sleeps, for ordering; the coordinator's commit lock must stay the outermost
+  lock of the commit path (commit lock → state lock is the only nesting).
 - If you touch remote provider execution, test stdout parsing, stderr capture,
   timeout behavior, environment/secret injection, proxy injection, and redaction.
 - If you touch tray behavior, test the tray menu labels, popup route, focus-hide
