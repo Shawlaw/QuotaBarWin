@@ -3,7 +3,10 @@
 //!
 //! The wire shape is frozen by `fixtures/expected/refresh-view/*.json`: the
 //! tests below parse every fixture and pin the emitted field names.
-use std::{path::Path, sync::OnceLock};
+use std::{
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
 
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
@@ -113,13 +116,16 @@ pub enum RefreshScope {
 ///
 /// Windows `canonicalize` yields verbatim (`\\?\`) paths; the prefix is dropped
 /// so the key is identical whether or not the parent directory existed when it
-/// was computed. The result is non-secret but still never leaves the backend
-/// (the frontend receives `context_id` instead).
+/// was computed. The parent is canonicalized through its deepest *existing*
+/// ancestor: a directory that does not exist yet (fresh profile, new portable
+/// folder) and one that exists by now must agree even when the un-canonicalized
+/// spelling differs from the canonical form — for example a Temp/AppData path
+/// that carries an 8.3 short name (`C:\Users\runner~1\…`) which `canonicalize`
+/// expands to the long name. The result is non-secret but still never leaves
+/// the backend (the frontend receives `context_id` instead).
 pub fn context_key(config_path: &Path) -> String {
     let parent = config_path.parent().unwrap_or_else(|| Path::new("."));
-    let mut key_path = parent
-        .canonicalize()
-        .unwrap_or_else(|_| parent.to_path_buf());
+    let mut key_path = canonicalize_through_existing_ancestor(parent);
     if let Some(file_name) = config_path.file_name() {
         key_path.push(file_name);
     }
@@ -135,6 +141,33 @@ pub fn context_key(config_path: &Path) -> String {
         key = key.replace('/', "\\").to_lowercase();
     }
     key
+}
+
+/// Canonical form of `path` when it exists; otherwise the canonical form of
+/// its deepest existing ancestor followed by the not-yet-existing components
+/// in their given spelling (which cannot carry a generated short name, since
+/// those are only minted when the directory is created).
+fn canonicalize_through_existing_ancestor(path: &Path) -> PathBuf {
+    let mut pending: Vec<std::ffi::OsString> = Vec::new();
+    let mut current = path.to_path_buf();
+    loop {
+        match current.canonicalize() {
+            Ok(mut canonical) => {
+                for component in pending.iter().rev() {
+                    canonical.push(component);
+                }
+                return canonical;
+            }
+            Err(_) => match (current.file_name(), current.parent()) {
+                (Some(name), Some(parent)) => {
+                    pending.push(name.to_os_string());
+                    current = parent.to_path_buf();
+                }
+                // A drive/root that cannot be canonicalized: keep the input.
+                _ => return path.to_path_buf(),
+            },
+        }
+    }
 }
 
 /// The non-secret, irreversible frontend identifier of a context: the first
@@ -705,6 +738,73 @@ mod tests {
         assert_ne!(
             key,
             context_key(&base.join("sub").join("Config.quotaBarWin.json"))
+        );
+    }
+
+    #[test]
+    fn context_key_is_stable_for_missing_directories_under_a_recased_base() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let base = temp.path();
+        // Two not-yet-existing levels under a differently spelled (recased)
+        // existing base: the key must not change once they are created.
+        let recased_base = PathBuf::from(base.to_string_lossy().to_uppercase());
+        let missing = recased_base.join("Fresh").join("profile").join("config.quotaBarWin.json");
+        let before = context_key(&missing);
+        std::fs::create_dir_all(missing.parent().expect("parent")).expect("create dirs");
+        assert_eq!(before, context_key(&missing));
+        assert_eq!(
+            context_key(&missing),
+            context_key(&base.join("fresh").join("PROFILE").join("config.quotaBarWin.json")),
+            "spelling of the existing and the fresh components does not matter"
+        );
+        assert!(before.contains("fresh"), "{before}");
+    }
+
+    /// Reproduces the GitHub-runner failure: a Temp path spelled with an 8.3
+    /// short name (`runner~1`) canonicalizes to the long name (`runneradmin`),
+    /// so a key computed before the directory existed used to differ from the
+    /// one computed afterwards. On volumes without short names the short
+    /// spelling equals the long one and the test passes trivially.
+    #[cfg(windows)]
+    #[test]
+    fn context_key_ignores_short_name_spelling_of_missing_directories() {
+        fn short_path(path: &Path) -> Option<PathBuf> {
+            use std::os::windows::process::CommandExt;
+            // `cmd` parses quotes itself; raw args bypass Rust's MSVC-style
+            // escaping, which cmd would otherwise see as literal backslashes.
+            let output = std::process::Command::new("cmd")
+                .raw_arg("/C")
+                .raw_arg(format!(
+                    "for %I in (\"{}\") do @echo %~sI",
+                    path.display()
+                ))
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            (!text.is_empty()).then(|| PathBuf::from(text))
+        }
+
+        let temp = tempfile::tempdir().expect("temp dir");
+        let long_dir = temp.path().join("long-directory-name");
+        std::fs::create_dir_all(&long_dir).expect("create long dir");
+        let Some(short_dir) = short_path(&long_dir) else {
+            return;
+        };
+        let missing = short_dir.join("missing").join("config.quotaBarWin.json");
+        let before = context_key(&missing);
+        std::fs::create_dir_all(missing.parent().expect("parent")).expect("create missing dir");
+        assert_eq!(
+            before,
+            context_key(&missing),
+            "the key must not depend on whether the directory existed"
+        );
+        assert_eq!(
+            context_key(&missing),
+            context_key(&long_dir.join("missing").join("config.quotaBarWin.json")),
+            "short and long spellings of the same directory agree"
         );
     }
 
