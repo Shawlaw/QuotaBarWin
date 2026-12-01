@@ -197,20 +197,39 @@ fn parse_time(text: &str) -> DateTime<FixedOffset> {
 // Processes
 // ---------------------------------------------------------------------------
 
-/// `target/debug/quotabarwin-cli.exe`, resolved from the unit-test binary at
-/// `target/debug/deps/<test-exe>` (the CLI is a sibling of `deps/`).
+/// `<target>/<profile>/quotabarwin-cli.exe`, the binary `cargo test` builds
+/// for integration tests (it is a `[[bin]]` of this package). Resolved from
+/// `OUT_DIR` (`<target>/<profile>/build/<pkg>-<hash>/out`), which is stable
+/// for any target directory and does not depend on where the test executable
+/// itself lives (on the GitHub runner the unit-test binary runs from under
+/// `build/`, not from `deps/`). Falls back to the test executable's location.
 fn cli_binary_path() -> PathBuf {
-    let exe = std::env::current_exe().expect("path of the test binary");
-    let path = exe
-        .parent()
-        .and_then(Path::parent)
-        .expect("test binary lives in target/debug/deps")
-        .join("quotabarwin-cli.exe");
-    assert!(
-        path.is_file(),
-        "quotabarwin-cli.exe not found at {}; build it first with `cargo build --manifest-path src-tauri/Cargo.toml --bin quotabarwin-cli`",
-        path.display()
-    );
+    let from_out_dir = std::env::var_os("OUT_DIR")
+        .map(PathBuf::from)
+        .and_then(|out_dir| {
+            out_dir
+                .parent()
+                .and_then(Path::parent)
+                .and_then(Path::parent)
+                .map(|profile_dir| profile_dir.join("quotabarwin-cli.exe"))
+        })
+        .filter(|path| path.is_file());
+    let from_test_exe = std::env::current_exe()
+        .ok()
+        .and_then(|exe| {
+            exe.parent()
+                .and_then(Path::parent)
+                .map(|dir| dir.join("quotabarwin-cli.exe"))
+        })
+        .filter(|path| path.is_file());
+    let path = from_out_dir
+        .or(from_test_exe)
+        .unwrap_or_else(|| {
+            panic!(
+                "quotabarwin-cli.exe not found next to OUT_DIR ({:?}) or the test executable; build it first with `cargo build --manifest-path src-tauri/Cargo.toml --bin quotabarwin-cli`",
+                std::env::var_os("OUT_DIR")
+            )
+        });
     path
 }
 
