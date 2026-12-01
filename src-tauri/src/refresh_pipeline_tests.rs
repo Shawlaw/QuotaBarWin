@@ -198,39 +198,32 @@ fn parse_time(text: &str) -> DateTime<FixedOffset> {
 // ---------------------------------------------------------------------------
 
 /// `<target>/<profile>/quotabarwin-cli.exe`, the binary `cargo test` builds
-/// for integration tests (it is a `[[bin]]` of this package). Resolved from
-/// `OUT_DIR` (`<target>/<profile>/build/<pkg>-<hash>/out`), which is stable
-/// for any target directory and does not depend on where the test executable
-/// itself lives (on the GitHub runner the unit-test binary runs from under
-/// `build/`, not from `deps/`). Falls back to the test executable's location.
+/// for integration tests (it is a `[[bin]]` of this package). Found by walking
+/// up from `OUT_DIR` (and, as a fallback, from the test executable) to the
+/// first ancestor directory that holds the binary: the depth of `OUT_DIR`
+/// differs between cargo layouts (`build/<pkg>-<hash>/out` locally,
+/// `build/<pkg>/<hash>/out` on the GitHub runner), and the unit-test executable
+/// itself may live under `build/` rather than `deps/`.
 fn cli_binary_path() -> PathBuf {
-    let from_out_dir = std::env::var_os("OUT_DIR")
-        .map(PathBuf::from)
-        .and_then(|out_dir| {
-            out_dir
-                .parent()
-                .and_then(Path::parent)
-                .and_then(Path::parent)
-                .map(|profile_dir| profile_dir.join("quotabarwin-cli.exe"))
-        })
-        .filter(|path| path.is_file());
-    let from_test_exe = std::env::current_exe()
-        .ok()
-        .and_then(|exe| {
-            exe.parent()
-                .and_then(Path::parent)
-                .map(|dir| dir.join("quotabarwin-cli.exe"))
-        })
-        .filter(|path| path.is_file());
-    let path = from_out_dir
-        .or(from_test_exe)
+    fn find_from(start: Option<PathBuf>, max_levels: usize) -> Option<PathBuf> {
+        let mut dir = start?;
+        for _ in 0..max_levels {
+            let candidate = dir.join("quotabarwin-cli.exe");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+            dir = dir.parent()?.to_path_buf();
+        }
+        None
+    }
+    let out_dir = std::env::var_os("OUT_DIR").map(PathBuf::from);
+    find_from(out_dir.clone(), 6)
+        .or_else(|| find_from(std::env::current_exe().ok(), 5))
         .unwrap_or_else(|| {
             panic!(
-                "quotabarwin-cli.exe not found next to OUT_DIR ({:?}) or the test executable; build it first with `cargo build --manifest-path src-tauri/Cargo.toml --bin quotabarwin-cli`",
-                std::env::var_os("OUT_DIR")
+                "quotabarwin-cli.exe not found in an ancestor of OUT_DIR ({out_dir:?}) or of the test executable; build it first with `cargo build --manifest-path src-tauri/Cargo.toml --bin quotabarwin-cli`"
             )
-        });
-    path
+        })
 }
 
 /// A spawned process with its stdout lines on a channel (and logged) and its
