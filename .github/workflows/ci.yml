@@ -1,6 +1,17 @@
 name: ci
 
 on:
+  # The same checks on pull requests, except for changes limited to files that
+  # no build or test reads. This workflow keeps `permissions: contents: read`
+  # and uses no secrets, and pull request code must only ever run through
+  # `pull_request`: runs from forks get neither secrets nor a write token.
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "assets/**"
+      - "updates/**"
+      - "AGENTS.md"
+      - "CLAUDE.md"
   workflow_dispatch:
 
 permissions:
