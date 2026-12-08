@@ -9,6 +9,7 @@ use tauri_runtime::ResizeDirection;
 
 use crate::{
     app_info,
+    app_restart,
     config::{self, AppLanguage, TrayPopupSize},
     external_links,
     logger::{LogLevel, LogSink},
@@ -34,6 +35,7 @@ pub const TRAY_ID: &str = "main";
 pub const SHOW_ID: &str = "show";
 pub const VERSION_ID: &str = "version";
 pub const OPEN_APP_FOLDER_ID: &str = "open-app-folder";
+pub const RESTART_ID: &str = "restart";
 pub const QUIT_ID: &str = "quit";
 pub const TRAY_POPUP_LABEL: &str = "tray-popup";
 pub const TRAY_POPUP_VIEW: &str = "index.html?view=tray";
@@ -126,8 +128,8 @@ struct TrayPopupShownPayload {
 }
 
 #[cfg(test)]
-pub fn tray_menu_ids() -> [&'static str; 4] {
-    [SHOW_ID, VERSION_ID, OPEN_APP_FOLDER_ID, QUIT_ID]
+pub fn tray_menu_ids() -> [&'static str; 5] {
+    [SHOW_ID, VERSION_ID, OPEN_APP_FOLDER_ID, RESTART_ID, QUIT_ID]
 }
 
 #[cfg(test)]
@@ -193,9 +195,13 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         None::<&str>,
     )?;
+    let restart = MenuItem::with_id(app, RESTART_ID, labels.restart, true, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT_ID, labels.quit, true, None::<&str>)?;
 
-    Menu::with_items(app, &[&show, &version, &open_app_folder, &quit])
+    Menu::with_items(
+        app,
+        &[&show, &version, &open_app_folder, &restart, &quit],
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,6 +214,7 @@ struct TrayMenuLabels {
     show_main_window: &'static str,
     version: &'static str,
     open_app_folder: &'static str,
+    restart: &'static str,
     quit: &'static str,
 }
 
@@ -225,12 +232,14 @@ fn tray_menu_labels(language: &AppLanguage) -> TrayMenuLabels {
             show_main_window: "Show Main Window",
             version: "Version",
             open_app_folder: "Open App Folder",
+            restart: "Restart QuotaBarWin",
             quit: "Quit",
         },
         ResolvedTrayLanguage::ZhCn => TrayMenuLabels {
             show_main_window: "显示主窗口",
             version: "版本",
             open_app_folder: "打开程序所在目录",
+            restart: "重启 QuotaBarWin",
             quit: "退出",
         },
     }
@@ -990,6 +999,13 @@ fn handle_menu_event(app: &AppHandle, id: &MenuId) {
                 eprintln!("Failed to open GitHub from tray menu: {error}");
             }
         }
+        RESTART_ID => {
+            // The way out when the windows cannot recover themselves, such as
+            // a renderer that stays unresponsive. Starts visibly so the user
+            // sees the app come back.
+            log_tray_popup_event(app, LogLevel::Info, "restart requested from tray menu");
+            app_restart::restart_app(app, &[]);
+        }
         QUIT_ID => app.exit(0),
         _ => {}
     }
@@ -1442,7 +1458,7 @@ mod tests {
     fn tray_menu_contains_current_actions() {
         assert_eq!(
             tray_menu_ids(),
-            [SHOW_ID, VERSION_ID, OPEN_APP_FOLDER_ID, QUIT_ID]
+            [SHOW_ID, VERSION_ID, OPEN_APP_FOLDER_ID, RESTART_ID, QUIT_ID]
         );
     }
 
@@ -1452,12 +1468,14 @@ mod tests {
         assert_eq!(en.show_main_window, "Show Main Window");
         assert_eq!(en.version, "Version");
         assert_eq!(en.open_app_folder, "Open App Folder");
+        assert_eq!(en.restart, "Restart QuotaBarWin");
         assert_eq!(en.quit, "Quit");
 
         let zh_cn = tray_menu_labels(&AppLanguage::ZhCn);
         assert_eq!(zh_cn.show_main_window, "显示主窗口");
         assert_eq!(zh_cn.version, "版本");
         assert_eq!(zh_cn.open_app_folder, "打开程序所在目录");
+        assert_eq!(zh_cn.restart, "重启 QuotaBarWin");
         assert_eq!(zh_cn.quit, "退出");
     }
 

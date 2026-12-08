@@ -2624,32 +2624,7 @@ pub fn dev_clone_release_config(app: AppHandle) -> Result<DevCloneConfigResult, 
 
 #[tauri::command]
 pub fn dev_restart_app(app: AppHandle) {
-    // AppHandle::restart spawns the successor before this process exits, and
-    // the successor immediately loses the single-instance race for the dev
-    // mutex: it gets redirected into the still-running old instance and
-    // exits, then the old instance exits too — nothing survives. Restart
-    // through a detached shell that outlives this process, waits for it to
-    // fully exit, and only then starts the exe again.
-    let exe_path = std::env::current_exe().ok();
-    #[cfg(windows)]
-    if let Some(exe_path) = exe_path {
-        use std::os::windows::process::CommandExt;
-        use std::process::Command;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        // Execute the exe directly instead of 'start': ShellExecute can be
-        // policy-blocked, while CreateProcess via cmd works everywhere. The
-        // detached shell then waits for the relaunched app, which is fine.
-        let script = format!("/C timeout /t 2 /nobreak >nul & \"{}\"", exe_path.display());
-        let _ = Command::new("cmd")
-            .raw_arg(script)
-            .creation_flags(DETACHED_PROCESS)
-            .spawn();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = exe_path;
-    }
-    app.exit(0);
+    crate::app_restart::restart_app(&app, &[]);
 }
 
 #[tauri::command]

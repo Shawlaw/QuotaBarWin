@@ -141,6 +141,14 @@ Start with these files:
   log rotation, and diagnostics export.
 - `src-tauri/src/refresh_scheduler.rs` and `src-tauri/src/tray.rs` for automatic
   refresh events, tray menu, tray popup routing, position, and size persistence.
+- `src-tauri/src/webview_health.rs` for WebView2 process-failure detection and
+  recovery: the `ProcessFailed` / `BrowserProcessExited` subscriptions, the
+  reload-one-window / rebuild-every-webview policy, the per-failure recovery
+  budget, and the in-place rebuild that keeps background refresh running.
+  `src-tauri/src/main_window_close.rs` owns the close-request acknowledgement
+  (the backend hides the main window when the renderer cannot answer), and
+  `src-tauri/src/app_restart.rs` the detached restart shared by the tray menu
+  and the rebuild fallback.
 - `docs/remote-provider-guide.md`,
   `docs/remote-provider-guide.en.md`, and
   `examples/remote-providers/README.md` for the public remote provider
@@ -436,6 +444,19 @@ The seeded legacy config migrates to the current schema, so the runner defers
 the one-time secret encryption upgrade prompt at startup to keep exercising
 the plaintext storage path.
 
+WebView2 recovery live check (no `tauri-driver` needed):
+
+```powershell
+npm run tauri:preview
+npm run smoke:webview-recovery
+```
+
+`scripts/webview-recovery.smoke.ps1` starts the `tauri:preview` build, kills
+its WebView2 browser and renderer processes in several ways, presses close,
+and verifies the app's own log, process tree, and rendered window after each
+step. It refuses any exe outside `src-tauri/target`, so it never touches a
+release installation, and it must not run while another Dev instance is open.
+
 ## Testing Expectations
 
 - Frontend changes should usually include or update Vitest tests next to the
@@ -464,6 +485,11 @@ the plaintext storage path.
   timeout behavior, environment/secret injection, proxy injection, and redaction.
 - If you touch tray behavior, test the tray menu labels, popup route, focus-hide
   behavior, position clamping, and size persistence.
+- If you touch webview recovery (`webview_health.rs`) or the main-window close
+  flow (`main_window_close.rs`), keep the policy unit tests next to the state
+  machine and run `npm run smoke:webview-recovery` against a fresh
+  `npm run tauri:preview` build: it exercises real WebView2 process exits
+  that unit tests cannot.
 
 ## Coding Guidance
 
