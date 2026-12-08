@@ -88,6 +88,7 @@ QuotaBarWin 项目维护的提供方当前包括以下 manifest；发布包会�
 | `codex-usage` | Codex Usage | ChatGPT / Codex 5h 与 weekly 用量 | 默认读取本机 Codex auth，可用 `CODEX_ACCESS_TOKEN` 等覆盖；代理见第 5 节。 |
 | `opencode-go` | OpenCode Go | OpenCode Go 订阅的 5h / 周 / 月额度 | `OPENCODE_GO_API_KEY`（在 OpenCode Console 的 Go 页面创建；只返回百分比，不含余额）。 |
 | `deepseek-balance` | DeepSeek Balance | DeepSeek 按量付费余额 | `DEEPSEEK_API_KEY`，可选参考总额、低余额阈值和币种。 |
+| `commandcode` | Command Code | Command Code 订阅的 5h / 周滚动限与月度 credits | `COMMANDCODE_API_KEY`（在 Command Code Studio 创建）；未填写时读取本机 `~/.commandcode/auth.json`，可用 `COMMANDCODE_AUTH_FILE` 覆盖；月度上限可用 `COMMANDCODE_MONTHLY_CREDITS` 指定。 |
 | `time-flies` | 光阴似箭 (Time Flies) | 以分钟显示本日、本周、本月和本年余时 | 无；只读取本机时区和当前时间。 |
 
 ### 3. 安装或配置提供方

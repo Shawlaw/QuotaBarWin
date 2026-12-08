@@ -1811,12 +1811,119 @@ main = (qb) => providerMain({{
                     "balance_infos": [{ "currency": "CNY", "total_balance": false }]
                 }),
             ),
+            (
+                "commandcode",
+                serde_json::json!({ "credits": {}, "windowLimits": {} }),
+            ),
+            (
+                "commandcode",
+                serde_json::json!({
+                    "credits": { "monthlyCredits": false },
+                    "windowLimits": {
+                        "fiveHour": { "used": null, "cap": null },
+                        "weekly": { "used": " ", "cap": "" }
+                    }
+                }),
+            ),
         ] {
             let provider = run_official_provider_source(id, body);
             assert_eq!(provider.status, "error", "{id}");
             assert!(provider.windows.is_empty(), "{id}");
             assert!(provider.error.is_some(), "{id}");
         }
+    }
+
+    #[test]
+    fn builtin_commandcode_maps_rolling_windows_and_monthly_allowance() {
+        let provider = run_official_provider_source(
+            "commandcode",
+            serde_json::json!({
+                "credits": { "monthlyCredits": 55.0, "freeCredits": 0, "purchasedCredits": 0 },
+                "windowLimits": {
+                    "fiveHour": { "used": 3.5, "cap": 14, "exceeded": false, "resetAt": 1790453209051u64 },
+                    "weekly": { "used": 17.5, "cap": 35, "exceeded": false, "resetAt": 0 }
+                }
+            }),
+        );
+
+        assert_eq!(provider.status, "ok");
+        assert_eq!(provider.windows.len(), 3);
+
+        let five_hour = &provider.windows[0];
+        assert_eq!(five_hour.id, "5h");
+        assert_eq!(five_hour.used, Some(3.5));
+        assert_eq!(five_hour.limit, Some(14.0));
+        assert_eq!(five_hour.remaining, Some(10.5));
+        assert_eq!(five_hour.used_percent, Some(25.0));
+        assert_eq!(five_hour.unit.as_deref(), Some("credits"));
+        assert!(five_hour.reset_at.is_some());
+
+        let weekly = &provider.windows[1];
+        assert_eq!(weekly.id, "weekly");
+        assert_eq!(weekly.used_percent, Some(50.0));
+        // A `resetAt` of 0 means no window is running, never 1970.
+        assert_eq!(weekly.reset_at, None);
+    }
+
+    #[test]
+    fn builtin_commandcode_monthly_window_needs_a_denominator() {
+        // No plan table match and no override: remaining credits without a
+        // fabricated percentage.
+        let without_cap = run_official_provider_source(
+            "commandcode",
+            serde_json::json!({ "credits": { "monthlyCredits": 42.0 } }),
+        );
+        let monthly = without_cap
+            .windows
+            .iter()
+            .find(|window| window.id == "monthly")
+            .expect("monthly window");
+        assert_eq!(monthly.remaining, Some(42.0));
+        assert_eq!(monthly.limit, None);
+        assert_eq!(monthly.used_percent, None);
+        assert_eq!(monthly.remaining_percent, None);
+
+        // A subscription plan seeds the denominator, so the percentage exists.
+        // The fixture helper answers every endpoint with the same body, so the
+        // plan id sits at the top level where the subscription parser reads it.
+        let with_plan = run_official_provider_source(
+            "commandcode",
+            serde_json::json!({
+                "credits": { "monthlyCredits": 55.0 },
+                "data": { "planId": "individual-goat", "status": "active" }
+            }),
+        );
+        let monthly = with_plan
+            .windows
+            .iter()
+            .find(|window| window.id == "monthly")
+            .expect("monthly window");
+        assert_eq!(monthly.limit, Some(70.0));
+        assert_eq!(monthly.used, Some(15.0));
+        assert_eq!(monthly.used_percent, Some(21.43));
+    }
+
+    #[test]
+    fn builtin_commandcode_reports_an_exhausted_rolling_window() {
+        let provider = run_official_provider_source(
+            "commandcode",
+            serde_json::json!({
+                "windowLimits": {
+                    "fiveHour": { "used": 14, "cap": 14, "exceeded": true, "resetAt": 0 }
+                }
+            }),
+        );
+
+        assert_eq!(provider.status, "warning");
+        assert_eq!(provider.windows.len(), 1);
+        assert_eq!(provider.windows[0].used_percent, Some(100.0));
+        let messages = &provider.diagnostics.as_ref().expect("diagnostics").messages;
+        assert!(
+            messages
+                .iter()
+                .any(|message| message.contains("5h limit is exhausted")),
+            "{messages:?}"
+        );
     }
 
     #[test]
@@ -2266,6 +2373,7 @@ main = (qb) => providerMain({{
             "deepseek-balance",
             "codex-usage",
             "opencode-go",
+            "commandcode",
         ] {
             let provider_dir = providers_root.join(provider_id);
             let manifest = load_cached_manifest(&provider_dir).expect("manifest");

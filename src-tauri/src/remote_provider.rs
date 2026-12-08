@@ -1950,6 +1950,7 @@ fn example_remote_provider_manifests_are_valid() {
         "codex-usage",
         "opencode-go",
         "deepseek-balance",
+        "commandcode",
         "time-flies",
     ] {
         let dir = examples_dir.join(provider_id);

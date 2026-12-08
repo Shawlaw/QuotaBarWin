@@ -27,6 +27,11 @@
       "checksum": "sha256:e3a1f853bdf58b819d43c4cfb8919a2419cb36aec99d88036fbb485215f0cb01"
     },
     {
+      "id": "commandcode",
+      "providerUrl": "commandcode/provider.json",
+      "checksum": "sha256:1d472abee1e77a31ef51faec967de37c55ef497de4c0013551b08d69f4e3d9a4"
+    },
+    {
       "id": "time-flies",
       "providerUrl": "time-flies/provider.json",
       "checksum": "sha256:bd744db2dd455ad4599ff30019c6f73c986d7d28f79e730f4f84950b0e8b031f"

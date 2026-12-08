@@ -88,6 +88,7 @@ The QuotaBarWin-maintained Providers currently include these manifests; release 
 | `codex-usage` | Codex Usage | ChatGPT / Codex 5h and weekly usage | Reads local Codex auth by default; can be overridden with `CODEX_ACCESS_TOKEN`; proxy notes are in section 5. |
 | `opencode-go` | OpenCode Go | OpenCode Go subscription 5h, weekly, and monthly quota | `OPENCODE_GO_API_KEY` (create it on the Go page in the OpenCode Console; percentages only, no balance). |
 | `deepseek-balance` | DeepSeek Balance | DeepSeek pay-as-you-go balance | `DEEPSEEK_API_KEY`, with optional reference total, low-balance threshold, and currency. |
+| `commandcode` | Command Code | Command Code subscription rolling 5h and weekly limits plus monthly credits | `COMMANDCODE_API_KEY` (create it in Command Code Studio); when empty the local `~/.commandcode/auth.json` is read, overridable through `COMMANDCODE_AUTH_FILE`, and the monthly allowance can be set with `COMMANDCODE_MONTHLY_CREDITS`. |
 | `time-flies` | 光阴似箭 (Time Flies) | Minutes remaining today, this week, this month, and this year | None; uses only the local timezone and current time. |
 
 ### 3. Install Or Configure A Provider
