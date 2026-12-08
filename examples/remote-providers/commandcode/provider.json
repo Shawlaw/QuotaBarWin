@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 2,
+  "id": "commandcode",
+  "displayName": "Command Code",
+  "version": "1.0.0",
+  "minAppVersion": "1.10.0",
+  "description": "Command Code subscription 5h, weekly, and monthly credit usage via remote provider script.",
+  "runtime": "builtin-js",
+  "entry": "provider.js",
+  "requiredEnvVars": ["COMMANDCODE_API_KEY"],
+  "output": "provider-snapshot-v1",
+  "permissions": [
+    "env:COMMANDCODE_API_KEY",
+    "env:COMMANDCODE_AUTH_FILE",
+    "env:COMMANDCODE_MONTHLY_CREDITS",
+    "fs:~/.commandcode/auth.json",
+    "fs:env:COMMANDCODE_AUTH_FILE",
+    "net:https://api.commandcode.ai"
+  ],
+  "defaultConfig": {
+    "name": "Command Code",
+    "visibleWindowIds": ["5h", "weekly", "monthly"],
+    "windowLabelOverrides": {
+      "5h": "5小时限",
+      "weekly": "周限",
+      "monthly": "月额度"
+    },
+    "envVars": {
+      "COMMANDCODE_API_KEY": "${secret:providers/COMMANDCODE_API_KEY}"
+    }
+  },
+  "parameters": [
+    {
+      "name": "COMMANDCODE_API_KEY",
+      "label": "Command Code API Key",
+      "kind": "secret",
+      "required": true,
+      "description": "API key from Command Code Studio. The Command Code CLI login at ~/.commandcode/auth.json is used when this is left empty.",
+      "helpUrl": "https://commandcode.ai/studio"
+    },
+    {
+      "name": "COMMANDCODE_MONTHLY_CREDITS",
+      "label": "Monthly credit allowance",
+      "kind": "number",
+      "required": false,
+      "placeholder": "70",
+      "description": "Monthly credit allowance used for the monthly progress bar. Defaults to the published allowance of the detected plan.",
+      "advanced": true
+    },
+    {
+      "name": "COMMANDCODE_AUTH_FILE",
+      "label": "Command Code auth file",
+      "kind": "string",
+      "required": false,
+      "placeholder": "C:\\Users\\you\\.commandcode\\auth.json",
+      "description": "Optional path to the Command Code CLI auth.json file used when no API key is stored.",
+      "advanced": true
+    }
+  ],
+  "checksums": {
+    "source": "sha256:d8466cf3f851ce60e833dffb55802031318a6838b45cf6e80e6c6c612a642911"
+  }
+}

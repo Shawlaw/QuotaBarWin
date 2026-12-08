@@ -551,6 +551,8 @@ DEEPSEEK_BALANCE_CURRENCY=CNY
 
 The reference total lets QuotaBarWin render a percentage progress bar. The warning amount triggers an absolute low-balance warning when the current balance is at or below that value. Currency-specific variables such as `_CNY` override the generic `DEEPSEEK_BALANCE_REFERENCE_TOTAL` and `DEEPSEEK_BALANCE_WARNING` values.
 
+Command Code works the other way around: `windowLimits.fiveHour` and `windowLimits.weekly` are real quota windows (`used` and `cap` in credits) and map to the `5h` and `weekly` windows, with `resetAt` as epoch milliseconds where `0` means no window is running. The monthly allowance has no window object — only `credits.monthlyCredits`, the remaining amount — so the denominator comes from the plan table or `COMMANDCODE_MONTHLY_CREDITS`, and without either the monthly window reports no percentage rather than an invented one.
+
 ### Local config and secrets
 
 Remote provider source should not contain credentials. External-runtime scripts

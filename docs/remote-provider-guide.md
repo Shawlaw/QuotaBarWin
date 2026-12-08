@@ -442,6 +442,10 @@ console.log(JSON.stringify({
 - DeepSeek：将每个 `balance_infos[]` 货币映射为类似 `balance-cny` 的窗口，
   `remaining` 为 `total_balance`，`unit` 为币种。可用本地 env var 提供参考总额和
   低余额阈值。
+- Command Code：将 `windowLimits.fiveHour` / `windowLimits.weekly`（`used` / `cap`，
+  单位 credits）映射为 `5h` 与 `weekly` 窗口，`resetAt` 是 epoch 毫秒且 `0` 表示当前
+  没有窗口在跑。月度没有窗口对象，只有 `credits.monthlyCredits` 剩余量，分母来自套餐表
+  或 `COMMANDCODE_MONTHLY_CREDITS`；拿不到分母时该窗口不给百分比。
 
 ## 本地配置与 Secret
 
