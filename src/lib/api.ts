@@ -897,6 +897,21 @@ export async function listenForConfigSaved(
   return listen<AppConfig>("config-saved", (event) => onConfig(event.payload));
 }
 
+export interface MainWindowCloseRequest {
+  token: number;
+}
+
+// Confirms that a close request reached the renderer. The backend hides the
+// window by itself when a request is not acknowledged in time, which is the
+// only way to close it once the renderer can no longer run.
+export async function acknowledgeMainWindowClose(token: number): Promise<void> {
+  if (!hasTauriInternals()) {
+    return;
+  }
+
+  await invoke<void>("acknowledge_main_window_close", { token });
+}
+
 export async function listenForMainWindowCloseRequests(
   onCloseRequested: () => void,
 ): Promise<() => void> {
@@ -905,7 +920,13 @@ export async function listenForMainWindowCloseRequests(
     return () => undefined;
   }
 
-  return listen("main-window-close-requested", () => onCloseRequested());
+  return listen<MainWindowCloseRequest>("main-window-close-requested", (event) => {
+    // Acknowledge before anything else: resolving unsaved settings may keep
+    // the window open for as long as the user needs. A failed confirmation
+    // leaves the backend timeout as the fallback, so it is not an error here.
+    void acknowledgeMainWindowClose(event.payload.token).catch(() => undefined);
+    onCloseRequested();
+  });
 }
 
 export async function listenForAppUpdateStatus(

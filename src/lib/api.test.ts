@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import {
+  acknowledgeMainWindowClose,
   applyAppUpdate,
   applyRemoteUpdate,
   checkRemoteUpdates,
@@ -17,6 +18,7 @@ import {
   getRefreshView,
   installRemoteProviderManifest,
   installRemoteProviderRegistry,
+  listenForMainWindowCloseRequests,
   listenRefreshViewUpdated,
   migrateRemoteProvidersToRegistry,
   getConfig,
@@ -559,4 +561,59 @@ test("api_listens_to_refresh_view_updated_and_drops_malformed_payloads", async (
   await unlisten();
   await emit("refresh-view-updated", refreshViewFixture);
   expect(onView).toHaveBeenCalledTimes(1);
+});
+
+test("api_acknowledges_main_window_close_requests_before_handling_them", async () => {
+  const order: string[] = [];
+  const calls: Array<{ cmd: string; payload?: unknown }> = [];
+  mockIPC(
+    (cmd, payload) => {
+      calls.push({ cmd, payload });
+      order.push(`invoked:${cmd}`);
+      return true;
+    },
+    { shouldMockEvents: true },
+  );
+  const onCloseRequested = vi.fn(() => order.push("handled"));
+  const unlisten = await listenForMainWindowCloseRequests(onCloseRequested);
+
+  await emit("main-window-close-requested", { token: 7 });
+  await vi.waitFor(() => expect(order).toContain("handled"));
+
+  expect(calls).toEqual([
+    { cmd: "acknowledge_main_window_close", payload: { token: 7 } },
+  ]);
+  expect(order).toEqual(["invoked:acknowledge_main_window_close", "handled"]);
+
+  await unlisten();
+});
+
+test("api_handles_the_close_request_even_when_the_acknowledgement_fails", async () => {
+  mockIPC(
+    (cmd) => {
+      if (cmd === "acknowledge_main_window_close") {
+        throw new Error("ipc unavailable");
+      }
+      return null;
+    },
+    { shouldMockEvents: true },
+  );
+  const onCloseRequested = vi.fn<() => void>();
+  const unlisten = await listenForMainWindowCloseRequests(onCloseRequested);
+
+  await emit("main-window-close-requested", { token: 8 });
+  await vi.waitFor(() => expect(onCloseRequested).toHaveBeenCalledTimes(1));
+
+  await unlisten();
+});
+
+test("api_invokes_the_close_acknowledgement_with_its_token", async () => {
+  const calls: Array<{ cmd: string; payload?: unknown }> = [];
+  mockIPC((cmd, payload) => {
+    calls.push({ cmd, payload });
+    return true;
+  });
+
+  await expect(acknowledgeMainWindowClose(9)).resolves.toBeUndefined();
+  expect(calls).toEqual([{ cmd: "acknowledge_main_window_close", payload: { token: 9 } }]);
 });

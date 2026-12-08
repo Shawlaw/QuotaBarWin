@@ -2,6 +2,7 @@
 
 mod app_identity;
 mod app_info;
+mod app_restart;
 mod app_update;
 mod builtin_js;
 mod bundled_providers;
@@ -15,6 +16,7 @@ mod image_clipboard;
 mod local_api;
 mod local_api_token;
 pub mod logger;
+mod main_window_close;
 mod managed_secret_commands;
 mod managed_secret_store;
 mod notifications;
@@ -50,6 +52,7 @@ mod secret_clipboard;
 mod secret_encryption;
 mod snapshot_store;
 mod tray;
+mod webview_health;
 
 use tauri::{Emitter, Manager};
 
@@ -62,6 +65,7 @@ pub use app_update::{
     AppUpdateNavigationState, AppUpdateState,
 };
 pub use cli::run_cli;
+pub use main_window_close::acknowledge_main_window_close;
 pub use config::{
     dev_clone_release_config, dev_preview_clone_source, dev_restart_app, get_config,
     get_config_storage_info, migrate_config_file, open_config_folder, open_remote_provider_guide,
@@ -104,6 +108,21 @@ fn window_title(version: &str) -> String {
 // a dev window is always distinguishable from an installed release.
 fn dev_window_title(version: &str) -> String {
     format!("QuotaBarWin DEV V{version}")
+}
+
+/// Applies the versioned title to the main window, both at startup and after
+/// the window was recreated by a webview rebuild.
+pub(crate) fn apply_window_title(
+    app: &tauri::AppHandle,
+    window: &tauri::WebviewWindow,
+) -> tauri::Result<()> {
+    let app_version = app_info::app_display_version();
+    let title = if app_identity::is_dev_build(app) {
+        dev_window_title(&app_version)
+    } else {
+        window_title(&app_version)
+    };
+    window.set_title(&title)
 }
 
 fn startup_log_message(version: &str, hidden: bool) -> String {
@@ -184,13 +203,8 @@ pub fn run() {
         .setup(|app| {
             let app_version = app_info::app_display_version();
             let start_hidden = should_start_hidden();
-            let title = if app_identity::is_dev_build(app.handle()) {
-                dev_window_title(&app_version)
-            } else {
-                window_title(&app_version)
-            };
             if let Some(window) = app.get_webview_window("main") {
-                window.set_title(&title)?;
+                apply_window_title(app.handle(), &window)?;
                 if start_hidden {
                     let _ = window.hide();
                 }
@@ -269,6 +283,9 @@ pub fn run() {
             }
             tray::create_tray_popup_window(app.handle())?;
             tray::create_tray(app.handle())?;
+            // From here on the webviews report their WebView2 process failures
+            // and are restored without help from the renderer.
+            webview_health::attach_managed_webviews(app.handle());
             local_api::start(app.handle().clone());
             // Views are published to the webviews from here on; the scheduler
             // and every refresh entry share the one coordinator.
@@ -350,7 +367,8 @@ pub fn run() {
             e2e_is_tray_popup_visible,
             e2e_is_tray_popup_focused,
             e2e_simulate_tray_popup_focus_lost,
-            e2e_focus_main_window
+            e2e_focus_main_window,
+            acknowledge_main_window_close
         ])
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Focused(true)
@@ -361,24 +379,10 @@ pub fn run() {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 if window.label() == "main" {
-                    // The renderer owns the main-window close flow so it can
-                    // offer to resolve unsaved settings changes first; it
-                    // hides the window itself via the window API.
-                    let app = window.app_handle();
-                    let emit_result = app.emit("main-window-close-requested", ());
-                    if let Ok(path) = config::config_path_for_app(app) {
-                        if let Ok(loaded) = config::load_or_create_config(&path) {
-                            let log = logger::LogSink::from_config_path(&path, &loaded.config);
-                            let _ = log.write(
-                                logger::LogLevel::Info,
-                                "app",
-                                &format!(
-                                    "main window close requested, forwarded to renderer emitOk={}",
-                                    emit_result.is_ok()
-                                ),
-                            );
-                        }
-                    }
+                    // The renderer owns the close flow so it can offer to
+                    // resolve unsaved settings first. The backend hides the
+                    // window itself when the renderer cannot answer.
+                    main_window_close::request_close(window.app_handle());
                 } else {
                     let _ = window.hide();
                 }
@@ -397,10 +401,16 @@ pub fn run() {
         })
         .build(context)
         .expect("error while building QuotaBarWin")
-        .run(|_app, event| {
-            if let tauri::RunEvent::Exit = event {
-                refresh_runtime::shutdown();
+        .run(|_app, event| match event {
+            tauri::RunEvent::ExitRequested { api, code, .. }
+                if code.is_none() && webview_health::is_rebuilding() =>
+            {
+                // A webview rebuild replaces the windows one at a time. Never
+                // let a window disappearing in between exit the app.
+                api.prevent_exit();
             }
+            tauri::RunEvent::Exit => refresh_runtime::shutdown(),
+            _ => {}
         });
 }
 
