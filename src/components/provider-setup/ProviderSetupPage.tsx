@@ -94,12 +94,15 @@ export function ProviderSetupPage({
   // request to leave the configuration flow.
   const handledCloseRequestRef = useRef(closeRequest);
 
+  // Required/non-advanced fields stay on the page; only fields the manifest
+  // marks advanced (or optional) hide behind the disclosure.
   const visibleFields = useMemo(
-    () =>
-      descriptor?.fields
-        .filter((field) => field.kind !== "secret")
-        .filter((field) => showAdvanced || !isAdvanced(field)) ?? [],
-    [descriptor, showAdvanced],
+    () => descriptor?.fields.filter((field) => field.kind !== "secret" && !isAdvanced(field)) ?? [],
+    [descriptor],
+  );
+  const advancedFields = useMemo(
+    () => descriptor?.fields.filter((field) => field.kind !== "secret" && isAdvanced(field)) ?? [],
+    [descriptor],
   );
   const requiredCredentialFields = useMemo(
     () =>
@@ -432,7 +435,7 @@ export function ProviderSetupPage({
     return (
       <div className="provider-setup__field" key={field.name}>
         <label className="provider-setup__field-title" htmlFor={inputId}>
-          {label} {required}
+          <span>{label}</span> {required}
         </label>
         {field.kind === "secret" ? (
           <>
@@ -568,8 +571,8 @@ export function ProviderSetupPage({
 
   return (
     <section className="provider-subpage provider-setup" data-testid="provider-setup-page">
-      <div className="settings-section-title provider-subpage__title">
-        <div>
+      <div className="settings-section-title provider-subpage__title provider-setup__header">
+        <div className="provider-setup__heading">
           <h3>{t.providerSetup.title(descriptor.displayName)}</h3>
           <span className={`provider-setup__state provider-setup__state--${descriptor.setupState}`}>
             {descriptor.setupState === "ready"
@@ -584,10 +587,18 @@ export function ProviderSetupPage({
         </button>
       </div>
       <div className="provider-setup__form">
-        <label className="provider-setup__field">
-          <span>{t.providerSetup.accountName} <span className="provider-setup__required">{t.providerSetup.required}</span></span>
-          <input value={displayName} onChange={(event) => setDisplayName(event.currentTarget.value)} aria-label={t.providerSetup.accountName} />
-        </label>
+        <div className="provider-setup__field">
+          <label className="provider-setup__field-title" htmlFor="provider-setup-account-name">
+            <span>{t.providerSetup.accountName}</span>
+            <span className="provider-setup__required">{t.providerSetup.required}</span>
+          </label>
+          <input
+            id="provider-setup-account-name"
+            value={displayName}
+            onChange={(event) => setDisplayName(event.currentTarget.value)}
+            aria-label={t.providerSetup.accountName}
+          />
+        </div>
         {requiredCredentialFields.map(renderField)}
         {optionalCredentialFields.length > 0 ? (
           <details className="provider-setup__optional-group">
@@ -604,13 +615,26 @@ export function ProviderSetupPage({
             <span className="settings-hint">{t.providerSetup.unknownEnvVarsHint}</span>
           </div>
         ) : null}
+        {/* Required fields render inline; only advanced/optional ones hide
+            behind the disclosure, which grows the panel in place instead of
+            pushing a separate toggle button down the page. The fields render
+            only while open so a collapsed panel holds no focusable inputs. */}
         {visibleFields.map(renderField)}
+        {hasAdvancedFields ? (
+          <details
+            className="provider-setup__advanced"
+            open={showAdvanced}
+            onToggle={(event) => setShowAdvanced(event.currentTarget.open)}
+          >
+            <summary>{t.providerSetup.advancedSettings}</summary>
+            {showAdvanced ? (
+              <div className="provider-setup__advanced-fields">
+                {advancedFields.map(renderField)}
+              </div>
+            ) : null}
+          </details>
+        ) : null}
       </div>
-      {hasAdvancedFields ? (
-        <button type="button" className="button-secondary" onClick={() => setShowAdvanced((current) => !current)}>
-          {t.providerSetup.advancedSettings}
-        </button>
-      ) : null}
       {message ? <div className="settings-message" role="status">{message}</div> : null}
       {result?.errorCategory ? (
         <div className="settings-message provider-setup__error-category">

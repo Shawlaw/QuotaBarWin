@@ -129,11 +129,25 @@ test("provider setup renders structured fields without echoing configured secret
   expect(screen.getByText("After you save, QuotaBarWin creates an isolated local file for this Provider instance at <config folder>\\secrets\\providers\\kimi-work\\API_KEY.txt. The main configuration keeps only a reference, and the value is never shown here.")).toBeInTheDocument();
   expect(screen.getByText("Leave the field empty to keep the current credential. Enter a new value only when you want to replace it.")).toBeInTheDocument();
   expect(screen.getByLabelText("Region")).toHaveValue("CN");
+  // Optional/advanced fields are not rendered until the disclosure opens, so
+  // this is the real "collapsed" assertion: a required field such as Region
+  // above must stay on the page either way.
   expect(screen.queryByLabelText("Retries")).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
+  // Advanced fields sit inside a disclosure so expanding them grows the panel
+  // in place instead of pushing a standalone toggle button down the page.
+  // jsdom does not implement <details> toggling on click, so drive `open`
+  // directly and dispatch the same toggle event a real browser would.
+  const advanced = screen.getByText("Advanced settings").closest("details");
+  expect(advanced).not.toBeNull();
+  advanced!.open = true;
+  fireEvent(advanced!, new Event("toggle"));
   expect(screen.getByLabelText("Retries")).toHaveValue(3);
   expect(screen.getByLabelText("Mode")).toHaveValue("safe");
+  // Required fields are not part of the disclosure.
+  expect(
+    screen.getByText("Advanced settings").closest("details")?.contains(screen.getByLabelText("Region")),
+  ).toBe(false);
 });
 
 test("provider setup saves secret only in the request and tests through the backend", async () => {

@@ -1053,13 +1053,28 @@ button:disabled {
 
 .provider-setup {
   display: grid;
-  gap: 14px;
+  gap: 16px;
+}
+
+/* One column for the title, the form and the footer actions so the whole page
+   shares a single measure instead of a 620px form under full-width chrome. */
+.provider-setup__header,
+.provider-setup__form,
+.settings-actions.provider-setup__actions {
+  margin-inline: auto;
+  max-width: 620px;
+  width: 100%;
+}
+
+.provider-setup__heading {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
 }
 
 .provider-setup__form {
   display: grid;
-  gap: 12px;
-  max-width: 620px;
+  gap: 14px;
 }
 
 .provider-setup__field {
@@ -1067,15 +1082,23 @@ button:disabled {
   gap: 6px;
 }
 
-.provider-setup__field > span:first-child,
-.provider-setup__field-title {
+.provider-setup .provider-setup__field > span:first-child,
+.provider-setup .provider-setup__field > .provider-setup__field-title {
   font-weight: 600;
+}
+
+/* `.settings-panel label` sets `display: grid`, which turns the "Required"
+   marker into its own row. Out-specify it and lay the title out inline. */
+.provider-setup .provider-setup__field > .provider-setup__field-title {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .provider-setup__required {
   color: var(--qb-danger);
   font-size: 0.85em;
-  margin-left: 4px;
 }
 
 .provider-setup__secret-status,
@@ -1083,6 +1106,44 @@ button:disabled {
   align-items: center;
   display: flex;
   gap: 8px;
+}
+
+/* Only the footer gets the separated, right-aligned treatment; inline action
+   rows inside a field keep flowing left. */
+.settings-actions.provider-setup__actions {
+  border-top: 1px solid var(--qb-border);
+  justify-content: flex-end;
+  margin-top: 2px;
+  padding-top: 14px;
+}
+
+.provider-setup__advanced,
+.provider-setup__optional-group {
+  border: 1px solid var(--qb-border);
+  border-radius: 8px;
+  display: grid;
+  gap: 12px;
+  padding: 10px 12px;
+}
+
+.provider-setup__advanced[open],
+.provider-setup__optional-group[open] {
+  padding-bottom: 14px;
+}
+
+.provider-setup__advanced > summary,
+.provider-setup__optional-group > summary {
+  color: var(--qb-text-muted);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 650;
+  list-style-position: inside;
+}
+
+.provider-setup__advanced-fields {
+  display: grid;
+  gap: 14px;
+  padding-top: 12px;
 }
 
 .provider-setup__state {
