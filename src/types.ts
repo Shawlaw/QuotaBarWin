@@ -449,6 +449,60 @@ export type ProviderSetupDescriptor = {
   unknownEnvVars?: string[];
   hasUnknownEnvVars: boolean;
   canAutoDetect: boolean;
+  /** Present only when the manifest declares an auth block: the sign-in and
+   *  credential methods the setup page offers as one choice. */
+  auth?: ProviderAuthSetup;
+};
+
+/** Text of an auth method as the manifest declares it. */
+export type ProviderAuthText = {
+  label?: string;
+  description?: string;
+  hint?: string;
+  expiredHint?: string;
+};
+
+/** What the host knows right now about one auth method. Its `kind` always
+ *  matches the method that carries it. */
+export type ProviderAuthMethodState =
+  | { kind: "session"; connected: boolean; needsReauth: boolean }
+  | { kind: "file"; detected: boolean; expired: boolean; path: string }
+  | { kind: "fields"; configured: boolean };
+
+export type ProviderAuthMethod = {
+  /** Stored in the method field when the user chooses this method. */
+  id: string;
+  kind: "session" | "file" | "fields";
+  /** Default text from the manifest. */
+  label: string;
+  /** The one-line summary when there is no state to show. */
+  description?: string;
+  /** Session methods: shown while a device code is displayed and after a
+   *  failed sign-in. */
+  hint?: string;
+  /** File methods: shown when the detected file's token has expired. */
+  expiredHint?: string;
+  /** Optional overrides keyed by app language ("en", "zh-CN"). */
+  localized?: Record<string, ProviderAuthText>;
+  /** Names of the setup fields this method owns. */
+  fields: string[];
+  /** Fields methods: any one of these makes the method usable. */
+  requiredFields: string[];
+  state: ProviderAuthMethodState;
+};
+
+export type ProviderAuthSetup = {
+  /** Name of the select field that stores the chosen method. An empty value
+   *  means nothing was chosen and the fallback order applies. */
+  methodField: string;
+  methods: ProviderAuthMethod[];
+};
+
+export type ProviderSignInAttempt = {
+  attemptId: string;
+  userCode: string;
+  verificationUrl: string;
+  intervalMs: number;
 };
 
 export type AdoptSecretResult = {

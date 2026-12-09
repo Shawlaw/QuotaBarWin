@@ -5,9 +5,11 @@ import {
   acknowledgeMainWindowClose,
   applyAppUpdate,
   applyRemoteUpdate,
+  cancelProviderSignIn,
   checkRemoteUpdates,
   checkAppUpdate,
   copyImageToClipboard,
+  disconnectProviderSignIn,
   dismissAppUpdateNotice,
   downloadAppUpdate,
   getApplicationUpdateNavigationRequest,
@@ -25,6 +27,7 @@ import {
   getNetworkProxy,
   openAppUpdateNotes,
   openProjectGithub,
+  pollProviderSignIn,
   previewRemoteProviderRegistry,
   getTrayPopupPresentationId,
   refreshProvider,
@@ -41,6 +44,7 @@ import {
   showApplicationUpdate,
   testNetworkProxy,
   testProviderSetup,
+  startProviderSignIn,
   startResizingCurrentWindow,
 } from "./api";
 import type { AppConfig, AppSnapshot, RefreshView } from "../types";
@@ -487,6 +491,39 @@ test("api_invokes_remote_provider_commands", async () => {
     updateManifestUrl: "https://example.com/kimi/provider.json",
   });
   expect(payloads.refresh_remote_provider).toEqual({ id: "remote-kimi" });
+});
+
+test("api_invokes_provider_sign_in_commands_with_exact_names_and_args", async () => {
+  const payloads: Record<string, unknown> = {};
+  const attempt = {
+    attemptId: "attempt-1",
+    userCode: "TEST-CODE",
+    verificationUrl: "https://example.com/device",
+    intervalMs: 5000,
+  };
+  mockIPC((cmd, payload) => {
+    payloads[cmd] = payload;
+    if (cmd === "start_provider_sign_in") {
+      return attempt;
+    }
+    if (cmd === "poll_provider_sign_in") {
+      return true;
+    }
+    if (cmd === "cancel_provider_sign_in" || cmd === "disconnect_provider_sign_in") {
+      return undefined;
+    }
+    throw new Error(`unexpected command ${cmd}`);
+  });
+
+  await expect(startProviderSignIn("acme-work")).resolves.toEqual(attempt);
+  await expect(pollProviderSignIn("acme-work", "attempt-1")).resolves.toBe(true);
+  await expect(cancelProviderSignIn("acme-work", "attempt-1")).resolves.toBeUndefined();
+  await expect(disconnectProviderSignIn("acme-work")).resolves.toBeUndefined();
+
+  expect(payloads.start_provider_sign_in).toEqual({ providerId: "acme-work" });
+  expect(payloads.poll_provider_sign_in).toEqual({ providerId: "acme-work", attemptId: "attempt-1" });
+  expect(payloads.cancel_provider_sign_in).toEqual({ providerId: "acme-work", attemptId: "attempt-1" });
+  expect(payloads.disconnect_provider_sign_in).toEqual({ providerId: "acme-work" });
 });
 
 test("api_invokes_refresh_view_commands_with_exact_names_and_args", async () => {

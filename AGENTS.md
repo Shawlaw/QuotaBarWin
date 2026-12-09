@@ -139,6 +139,11 @@ Start with these files:
 - `src-tauri/src/proxy.rs`, `src-tauri/src/logger.rs`, and
   `src-tauri/src/diagnostics.rs` for proxy priority, structured redacted logs,
   log rotation, and diagnostics export.
+- `src-tauri/src/provider_auth.rs` for the generic Provider sign-in
+  mechanism: a manifest `auth` block declares the device-code steps, the
+  token refresh, the authenticated-request headers, and the credential
+  methods offered as one choice; the host stores the session per instance,
+  renews it, and exposes it to builtin-js as `qb.auth`.
 - `src-tauri/src/refresh_scheduler.rs` and `src-tauri/src/tray.rs` for automatic
   refresh events, tray menu, tray popup routing, position, and size persistence.
 - `src-tauri/src/webview_health.rs` for WebView2 process-failure detection and
@@ -247,6 +252,18 @@ Remote provider public contract:
 - The host injects `QBWIN_PROVIDER_ID`, `QBWIN_PROVIDER_MANIFEST_ID`,
   `QBWIN_PROVIDER_NAME`, optional version/checksum vars,
   `QBWIN_PROVIDER_TIMEOUT_SECONDS`, and optional `QBWIN_PROXY_URL`.
+- A `builtin-js` manifest may declare an `auth` block (`provider_auth.rs`).
+  The host is mechanism only: it runs the declared device-code sign-in,
+  stores the session per Provider instance, renews it, and lets the script
+  call `qb.auth.signedIn()` / `qb.auth.request()` under the `auth:session`
+  permission. `auth.methods` lists the ways a Provider can get its
+  credentials (`session`, `file`, `fields`) and the select parameter that
+  stores the choice; the setup page renders that list as one radio group,
+  and `remote_provider_runner::resolve_provider_env` resolves only the
+  selected method's parameters. Endpoints, client ids, field names, and
+  texts belong to the manifest, never to the app. The public contract is in
+  `docs/remote-provider-guide.md`; do not add Provider-specific sign-in code
+  to the host.
 
 `remote_provider_runner.rs` has an internal parser path for `app-snapshot-v1`,
 but the public docs currently only advertise `provider-snapshot-v1`. Do not
@@ -326,6 +343,11 @@ Secret placeholders:
 - `${env:NAME}` reads env var `NAME`.
 - `${file:C:\path\secret.txt}` reads a local file and trims whitespace. Quoted
   paths with spaces are accepted.
+- Sign-in sessions (`provider_auth.rs`) live at
+  `<config-dir>\secrets\providers\INSTANCE\.auth-session` and are always
+  DPAPI-encrypted, whatever `secretsStorage` is set to. Secret placeholders,
+  reveal, and copy never resolve them; the file is deleted with its Provider
+  and is not copied by the Dev release-config clone.
 
 Never hard-code real API keys, tokens, cookies, account IDs, authorization
 headers, or proxy credentials in code, docs, fixtures, logs, diagnostics, or

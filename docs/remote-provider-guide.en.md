@@ -190,6 +190,8 @@ The manifest must explicitly grant every host capability the script uses:
 | `qb.env.get(name)` | `env:NAME` or `env-prefix:PREFIX_` | Reads a configured value and throws when it is absent. Every `requiredEnvVars` item needs a matching env permission. |
 | `qb.env.getOptional(name)` | same | Returns `null` when the value is absent, but still throws for an undeclared name. Use for optional filters or thresholds. |
 | `qb.fs.readText(path)` | `fs:C:\exact\path`, `fs:~/.codex/auth.json`, or `fs:env:NAME` | Reads UTF-8 text only. The host canonicalizes the real path and rejects ungranted paths. `fs:env:NAME` permits the one file named by that environment value. |
+| `qb.auth.signedIn()` | `auth:session` | Whether a usable signed-in session exists (signed in and not expired). The manifest must declare an `auth` block; see below. |
+| `qb.auth.request(url, options)` | `auth:session`, and the URL origin must be one of `auth.request.origins` | Same arguments and result as `qb.http.request`. The host attaches the session's headers and renews the session before retrying once when needed. Redirects are not followed. Throws when there is no session. |
 | `qb.http.request(url, options)` | `net:http`, `net:https`, or an exact origin such as `net:https://api.example.com` | Synchronous HTTP request returning `{ status, ok, body }`. The host uses the Provider or project proxy; the script never receives proxy credentials. Request bodies are limited to 1 MiB and response text to 2 MiB. |
 | `qb.now()` / `qb.timezone()` | none | Current UTC ISO timestamp and the machine UTC offset, such as `UTC+08:00`. |
 | `qb.log(entry)` | none | Writes a structured local app log. Prefer `{ level, stage, message }`; never pass secrets, tokens, or full responses. |
@@ -210,6 +212,88 @@ configured the message is annotated with `(via the configured proxy)` so the
 proxy link is checked first. URLs that reach logs or the UI keep only the
 scheme, host, and port; paths, queries, and credentials become `[REDACTED]`, so
 never put credentials in a URL path or query.
+
+### Sign-in sessions (the `auth` block)
+
+A Provider that needs an interactive sign-in can declare an `auth` block in its manifest. The host only provides mechanisms: it runs a device-code sign-in through the steps the manifest declares, stores the session per Provider instance in encrypted form, renews the access token when it nears expiry or is rejected by the API, and lets the script make requests with the stored session. Endpoints, client ids, field names, and headers all live in the manifest. Tokens never reach the script, and the host code contains no provider-specific logic.
+
+```json
+{
+  "permissions": ["auth:session", "net:https://auth.example.com", "net:https://api.example.com"],
+  "auth": {
+    "deviceCode": {
+      "verificationUrl": "https://auth.example.com/device",
+      "start": {
+        "url": "https://auth.example.com/device/code",
+        "body": { "client_id": "{clientId}" },
+        "deviceCodeField": "device_code",
+        "userCodeField": "user_code",
+        "intervalField": "interval"
+      },
+      "poll": {
+        "url": "https://auth.example.com/device/token",
+        "body": { "device_code": "{deviceCode}", "user_code": "{userCode}" },
+        "pendingStatus": [400, 404]
+      }
+    },
+    "clientId": "public-client-id",
+    "refresh": {
+      "url": "https://auth.example.com/token",
+      "body": { "grant_type": "refresh_token", "refresh_token": "{refreshToken}" }
+    },
+    "request": {
+      "origins": ["https://api.example.com"],
+      "headers": [{ "name": "Authorization", "value": "Bearer {accessToken}" }]
+    }
+  }
+}
+```
+
+- The device-code sign-in has three steps: `start` requests a device code, `poll` waits until the authorization completes, and the optional `exchange` turns the authorization code returned by the poll into tokens. A standard device grant, whose poll already returns the tokens, needs no `exchange`. Each step's `body` is a map of string templates; `form: true` sends it form-encoded instead of JSON.
+- `refresh` trades the stored refresh token for a new access token. HTTP 401/403 and other 4xx responses (except 429) mean the sign-in is gone: the host records that the user has to sign in again instead of replaying a dead refresh token. Network errors, 5xx, and 429 are transient and keep the session. A rotated token is saved before the rejected request is retried; when the retry is still rejected after a successful renewal, the session is marked the same way.
+- `tokens` names the fields of a token response; the defaults are `access_token`, `refresh_token`, `id_token`, and `expires_in`. `accountClaim` is a JWT claim name. The host reads the account identifier from the id token (then the access token) and makes it available to header templates as `{account}`.
+- `request.origins` lists the origins the script may reach with the session. Every origin used anywhere in the `auth` block must also appear in the `net:` permissions. `request.headers` holds the header templates attached to `qb.auth.request`.
+
+| Template variable | Meaning |
+|---|---|
+| `{clientId}`, `{redirectUri}` | `clientId` and `redirectUri` from the manifest |
+| `{deviceCode}`, `{userCode}`, `{authorizationCode}`, `{codeVerifier}` | Intermediate values of the device-code sign-in |
+| `{refreshToken}`, `{accessToken}`, `{account}` | The stored session |
+
+The session is stored at `<config directory>\secrets\providers\<instance>\.auth-session`, always encrypted with Windows DPAPI whatever the secret storage mode is. Scripts, secret placeholders, reveal, and copy never resolve it; it is deleted with its Provider. The manifest decides where the host sends tokens, so an `auth` block, like a Provider script, should only come from a trusted source.
+
+#### Choosing where credentials come from
+
+A Provider often has more than one way to obtain credentials. `auth.methods` declares them as parallel options. The setup page renders them as a single choice and opens the selected one's controls:
+
+```json
+"methods": {
+  "field": "EXAMPLE_CREDENTIAL_SOURCE",
+  "list": [
+    { "id": "account", "kind": "session", "label": "Sign in", "fields": [] },
+    {
+      "id": "local",
+      "kind": "file",
+      "label": "Local credentials",
+      "path": "~/.example/auth.json",
+      "accessTokenPointer": "tokens.access_token",
+      "fields": []
+    },
+    {
+      "id": "manual",
+      "kind": "fields",
+      "label": "Enter manually",
+      "fields": ["EXAMPLE_API_TOKEN"],
+      "requiredFields": ["EXAMPLE_API_TOKEN"]
+    }
+  ]
+}
+```
+
+- `field` must be a `select` parameter the manifest declares, and its `options` must contain every method id. The user's choice is stored in that parameter. How each value obtains credentials, and the default order while nothing is chosen, are up to the script.
+- `session`: uses the sign-in session declared above; at most one may be declared. `file`: reads a local credentials file. `path` may start with `~`, and `accessTokenPointer` is a dotted path into the file. The host detects whether the file exists and whether its token has expired and shows that on the option. `fields`: entered by the user. The parameters in `fields` are rendered under the option, and the method is usable once any of `requiredFields` is configured.
+- While a method is selected, the runner resolves only the parameters in that method's `fields`; with no selection it resolves all of them. After switching to a method that does not need manually entered credentials, a stale placeholder no longer breaks the refresh.
+- `label`, `description`, `hint`, and `expiredHint` are the default texts; `localized` overrides them per app language (`en`, `zh-CN`), for example `"zh-CN": { "label": "手动填写" }`.
 
 ### Supported scope and intentional exclusions
 

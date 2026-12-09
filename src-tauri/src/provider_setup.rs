@@ -1,6 +1,7 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::Path,
+    time::Duration,
 };
 
 use chrono::Utc;
@@ -13,7 +14,9 @@ use crate::{
         ProviderConfig, ProviderSetupState,
     },
     managed_secret_store::ManagedSecretStore,
+    provider_auth::{self, AuthSpec, LocalizedText, MethodKind, SessionState},
     provider_error::{classify_provider_error, ProviderErrorCategory},
+    proxy::select_proxy_url,
     quota::ProviderSnapshot,
     remote_provider::{load_cached_manifest, ProviderManifest, ProviderParameter},
     remote_provider_commands::cached_provider_dir,
@@ -69,6 +72,64 @@ pub struct ProviderSetupDescriptor {
     pub unknown_env_vars: Vec<String>,
     pub has_unknown_env_vars: bool,
     pub can_auto_detect: bool,
+    /// Present only when the manifest declares `auth.methods` and the select
+    /// parameter that stores the choice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth: Option<ProviderAuthSetup>,
+}
+
+/// Everything the setup page needs to present a manifest's `auth.methods` as
+/// one choice. Texts and field names come from the manifest, so the page
+/// stays data-driven and free of provider-specific logic.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderAuthSetup {
+    /// Manifest parameter (a select) that stores the chosen method.
+    pub method_field: String,
+    pub methods: Vec<ProviderAuthMethod>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderAuthMethod {
+    pub id: String,
+    pub kind: MethodKind,
+    /// Default texts from the manifest.
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// `session`: shown while a device code is displayed and after a failed
+    /// sign-in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    /// `file`: shown when the detected credentials have expired.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expired_hint: Option<String>,
+    /// Per-language overrides keyed by app language, from the manifest.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub localized: BTreeMap<String, LocalizedText>,
+    /// Names of setup fields this method reads (`fields`: rendered inside it).
+    pub fields: Vec<String>,
+    /// `fields`: any one of these makes the method usable.
+    pub required_fields: Vec<String>,
+    pub state: ProviderAuthMethodState,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ProviderAuthMethodState {
+    Session {
+        connected: bool,
+        needs_reauth: bool,
+    },
+    File {
+        detected: bool,
+        expired: bool,
+        path: String,
+    },
+    Fields {
+        configured: bool,
+    },
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -263,6 +324,7 @@ pub(crate) fn setup_descriptor(
         .collect::<Vec<_>>();
     unknown_env_vars.sort();
 
+    let auth = auth_setup(config_dir, id, manifest, &fields)?;
     Ok(ProviderSetupDescriptor {
         provider_id: id.clone(),
         provider_type: manifest.id.clone(),
@@ -272,7 +334,104 @@ pub(crate) fn setup_descriptor(
         has_unknown_env_vars: !unknown_env_vars.is_empty(),
         unknown_env_vars,
         can_auto_detect: !parameters.iter().any(|parameter| parameter.required),
+        auth,
     })
+}
+
+/// The manifest's `auth.methods` with each method's current state. `None`
+/// unless the manifest declares methods and the select parameter that stores
+/// the choice is one of its declared parameters.
+fn auth_setup(
+    config_dir: &Path,
+    provider_id: &str,
+    manifest: &ProviderManifest,
+    fields: &[ProviderSetupField],
+) -> Result<Option<ProviderAuthSetup>, String> {
+    let Some(spec) = &manifest.auth else {
+        return Ok(None);
+    };
+    let Some(methods) = &spec.methods else {
+        return Ok(None);
+    };
+    let field = |name: &str| fields.iter().find(|entry| entry.name == name);
+    if field(&methods.field).is_none() {
+        return Ok(None);
+    }
+    let home_dir = crate::builtin_js::current_home_dir();
+    let list = methods
+        .list
+        .iter()
+        .map(|method| {
+            let state = match method.kind {
+                MethodKind::Session => {
+                    let session = provider_auth::session_state(config_dir, provider_id)?;
+                    ProviderAuthMethodState::Session {
+                        connected: matches!(session, SessionState::Connected),
+                        needs_reauth: matches!(session, SessionState::NeedsReauth),
+                    }
+                }
+                MethodKind::File => {
+                    let path = method.path.as_deref().unwrap_or_default();
+                    let pointer = method.access_token_pointer.as_deref().unwrap_or_default();
+                    // A file that cannot be inspected counts as absent: the
+                    // setup page must still open.
+                    let credentials =
+                        provider_auth::detect_file_credentials(path, pointer, home_dir.as_deref())
+                            .unwrap_or(provider_auth::FileCredentials {
+                                detected: false,
+                                expired: false,
+                            });
+                    ProviderAuthMethodState::File {
+                        detected: credentials.detected,
+                        expired: credentials.expired,
+                        path: path.to_string(),
+                    }
+                }
+                MethodKind::Fields => ProviderAuthMethodState::Fields {
+                    configured: method
+                        .required_fields
+                        .iter()
+                        .any(|name| field(name).is_some_and(|entry| entry.configured)),
+                },
+            };
+            // The sign-in hint is declared once for the whole device-code
+            // flow, so its per-language overrides travel with the session
+            // method. A hint on the method itself wins.
+            let is_session = method.kind == MethodKind::Session;
+            let mut localized = method.localized.clone();
+            if is_session {
+                for (language, text) in &spec.device_code.localized {
+                    let entry = localized.entry(language.clone()).or_default();
+                    if entry.hint.is_none() {
+                        entry.hint = text.hint.clone();
+                    }
+                }
+            }
+            Ok(ProviderAuthMethod {
+                id: method.id.clone(),
+                kind: method.kind,
+                label: method.label.clone(),
+                description: method.description.clone(),
+                hint: if is_session {
+                    method
+                        .hint
+                        .clone()
+                        .or_else(|| spec.device_code.hint.clone())
+                } else {
+                    None
+                },
+                expired_hint: method.expired_hint.clone(),
+                localized,
+                fields: method.fields.clone(),
+                required_fields: method.required_fields.clone(),
+                state,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(Some(ProviderAuthSetup {
+        method_field: methods.field.clone(),
+        methods: list,
+    }))
 }
 
 fn load_provider_and_manifest(
@@ -303,6 +462,100 @@ pub fn get_provider_setup_from_path(
         &loaded.config.providers[provider_index],
         &manifest,
     )
+}
+
+/// What a sign-in command needs: the manifest's `auth` block and the run-time
+/// proxy and timeout of the Provider instance.
+fn load_sign_in_context(
+    config_path: &Path,
+    provider_id: &str,
+) -> Result<(AuthSpec, Option<String>, Duration), String> {
+    let (loaded, index, manifest) = load_provider_and_manifest(config_path, provider_id)?;
+    let Some(spec) = manifest.auth else {
+        return Err("This Provider does not offer a sign-in".into());
+    };
+    let config_dir = config_path
+        .parent()
+        .ok_or_else(|| "Unable to resolve config directory".to_string())?;
+    let ProviderConfig::Remote {
+        env_vars,
+        timeout_seconds,
+        ..
+    } = &loaded.config.providers[index];
+    let per_provider = env_vars
+        .get("QBWIN_PROXY_URL")
+        .map(|value| resolve_secret_value(value, config_dir))
+        .transpose()?;
+    let proxy_url = select_proxy_url(
+        per_provider.as_deref(),
+        loaded.config.network_proxy.as_ref(),
+    )
+    .map(|value| resolve_secret_value(&value, config_dir))
+    .transpose()?;
+    Ok((
+        spec,
+        proxy_url,
+        Duration::from_secs((*timeout_seconds).max(1)),
+    ))
+}
+
+#[tauri::command]
+pub async fn start_provider_sign_in(
+    app: AppHandle,
+    provider_id: String,
+) -> Result<provider_auth::DeviceSignIn, String> {
+    let path = config_path_for_app(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (spec, proxy_url, timeout) = load_sign_in_context(&path, &provider_id)?;
+        provider_auth::launch_sign_in(&path, &provider_id, &spec, proxy_url.as_deref(), timeout)
+    })
+    .await
+    .map_err(|_| "The sign-in could not start".to_string())?
+}
+
+#[tauri::command]
+pub async fn poll_provider_sign_in(
+    app: AppHandle,
+    provider_id: String,
+    attempt_id: String,
+) -> Result<bool, String> {
+    let path = config_path_for_app(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (spec, proxy_url, timeout) = load_sign_in_context(&path, &provider_id)?;
+        provider_auth::poll_sign_in(
+            &path,
+            &provider_id,
+            &spec,
+            &attempt_id,
+            proxy_url.as_deref(),
+            timeout,
+        )
+    })
+    .await
+    .map_err(|_| "The sign-in status could not be checked".to_string())?
+}
+
+#[tauri::command]
+pub fn cancel_provider_sign_in(
+    app: AppHandle,
+    provider_id: String,
+    attempt_id: String,
+) -> Result<(), String> {
+    let path = config_path_for_app(&app)?;
+    provider_auth::cancel_sign_in(&path, &provider_id, &attempt_id)
+}
+
+#[tauri::command]
+pub async fn disconnect_provider_sign_in(
+    app: AppHandle,
+    provider_id: String,
+) -> Result<(), String> {
+    let path = config_path_for_app(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        provider_auth::disconnect_sign_in(&path, &provider_id)
+    })
+    .await
+    .map_err(|_| "The sign-in could not be disconnected".to_string())?
 }
 
 /// Computes the execution fingerprint for a provider using the cache that the
@@ -687,9 +940,6 @@ fn run_setup_test(
     provider: &ProviderConfig,
     global_proxy: Option<&crate::proxy::ProxyConfig>,
 ) -> Result<ProviderSnapshot, String> {
-    let config_dir = config_path
-        .parent()
-        .ok_or_else(|| "Unable to resolve config directory".to_string())?;
     let ProviderConfig::Remote {
         id,
         name,
@@ -714,7 +964,7 @@ fn run_setup_test(
         version.as_deref(),
         global_proxy,
         *timeout_seconds,
-        config_dir,
+        config_path,
         env_vars,
         window_label_overrides,
         visible_window_ids,
@@ -825,6 +1075,207 @@ mod tests {
     use crate::config::{
         default_config, save_config_to_path, ProviderSetupState, SecretStorageMode,
     };
+
+    /// A manifest whose `auth.methods` offer a sign-in, a local credentials
+    /// file, and manually entered fields.
+    fn auth_manifest(method_field: &str) -> ProviderManifest {
+        serde_json::from_value(serde_json::json!({
+            "schemaVersion": 2,
+            "id": "acme-usage",
+            "displayName": "Acme",
+            "minAppVersion": "1.1.0",
+            "runtime": "builtin-js",
+            "entry": "provider.js",
+            "output": "provider-snapshot-v1",
+            "requiredEnvVars": [],
+            "checksums": {},
+            "permissions": [
+                "auth:session",
+                "env:ACME_CREDENTIAL_SOURCE",
+                "env:ACME_API_TOKEN",
+                "net:https://auth.example.test",
+                "net:https://api.example.test"
+            ],
+            "auth": {
+                "deviceCode": {
+                    "verificationUrl": "https://auth.example.test/device",
+                    "hint": "Confirm the code on the Acme page.",
+                    "localized": { "zh-CN": { "hint": "在 Acme 页面确认代码。" } },
+                    "start": {
+                        "url": "https://auth.example.test/code",
+                        "body": { "client_id": "{clientId}" },
+                        "deviceCodeField": "device_code",
+                        "userCodeField": "user_code"
+                    },
+                    "poll": {
+                        "url": "https://auth.example.test/token",
+                        "body": { "device_code": "{deviceCode}" },
+                        "pendingStatus": [404]
+                    }
+                },
+                "clientId": "test-client",
+                "refresh": {
+                    "url": "https://auth.example.test/token",
+                    "body": { "grant_type": "refresh_token", "refresh_token": "{refreshToken}" }
+                },
+                "request": {
+                    "origins": ["https://api.example.test"],
+                    "headers": [{ "name": "Authorization", "value": "Bearer {accessToken}" }]
+                },
+                "methods": {
+                    "field": method_field,
+                    "list": [
+                        {
+                            "id": "account",
+                            "kind": "session",
+                            "label": "Sign in",
+                            "localized": { "zh-CN": { "label": "登录" } },
+                            "fields": []
+                        },
+                        {
+                            "id": "local",
+                            "kind": "file",
+                            "label": "Local credentials",
+                            "description": "Reads the local file.",
+                            "expiredHint": "It expired.",
+                            "path": "~/.acme/auth.json",
+                            "accessTokenPointer": "tokens.access_token",
+                            "fields": []
+                        },
+                        {
+                            "id": "manual",
+                            "kind": "fields",
+                            "label": "Enter manually",
+                            "fields": ["ACME_API_TOKEN"],
+                            "requiredFields": ["ACME_API_TOKEN"]
+                        }
+                    ]
+                }
+            }
+        }))
+        .expect("manifest")
+    }
+
+    fn auth_fields(token_configured: bool) -> Vec<ProviderSetupField> {
+        let blank = || ProviderSetupField {
+            name: String::new(),
+            label: None,
+            kind: "string".into(),
+            required: false,
+            description: None,
+            placeholder: None,
+            options: Vec::new(),
+            help_url: None,
+            advanced: false,
+            value: None,
+            configured: false,
+            source: ProviderParameterSource::Missing,
+        };
+        vec![
+            ProviderSetupField {
+                name: "ACME_CREDENTIAL_SOURCE".into(),
+                kind: "select".into(),
+                ..blank()
+            },
+            ProviderSetupField {
+                name: "ACME_API_TOKEN".into(),
+                kind: "secret".into(),
+                configured: token_configured,
+                ..blank()
+            },
+        ]
+    }
+
+    #[test]
+    fn auth_methods_are_described_from_the_manifest_with_their_state() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let manifest = auth_manifest("ACME_CREDENTIAL_SOURCE");
+        let auth = auth_setup(temp.path(), "instance", &manifest, &auth_fields(false))
+            .expect("auth setup")
+            .expect("the manifest declares methods");
+
+        assert_eq!(auth.method_field, "ACME_CREDENTIAL_SOURCE");
+        let ids: Vec<&str> = auth
+            .methods
+            .iter()
+            .map(|method| method.id.as_str())
+            .collect();
+        assert_eq!(ids, ["account", "local", "manual"]);
+
+        // No session was ever stored for this instance.
+        assert_eq!(
+            auth.methods[0].state,
+            ProviderAuthMethodState::Session {
+                connected: false,
+                needs_reauth: false
+            }
+        );
+        assert_eq!(
+            auth.methods[0].hint.as_deref(),
+            Some("Confirm the code on the Acme page.")
+        );
+        assert_eq!(
+            auth.methods[0].localized.get("zh-CN").and_then(|text| text.label.as_deref()),
+            Some("登录")
+        );
+        // The device-code hint's override reaches the session method.
+        assert_eq!(
+            auth.methods[0].localized.get("zh-CN").and_then(|text| text.hint.as_deref()),
+            Some("在 Acme 页面确认代码。")
+        );
+        // `~/.acme/auth.json` does not exist on the machine running the tests.
+        assert_eq!(
+            auth.methods[1].state,
+            ProviderAuthMethodState::File {
+                detected: false,
+                expired: false,
+                path: "~/.acme/auth.json".into()
+            }
+        );
+        assert_eq!(auth.methods[1].expired_hint.as_deref(), Some("It expired."));
+        assert_eq!(
+            auth.methods[2].state,
+            ProviderAuthMethodState::Fields { configured: false }
+        );
+        assert_eq!(auth.methods[2].fields, ["ACME_API_TOKEN"]);
+        assert_eq!(auth.methods[2].required_fields, ["ACME_API_TOKEN"]);
+
+        // The shape the setup page reads.
+        let json = serde_json::to_value(&auth).expect("serialized");
+        assert_eq!(json["methodField"], "ACME_CREDENTIAL_SOURCE");
+        assert_eq!(json["methods"][0]["kind"], "session");
+        assert_eq!(json["methods"][0]["state"]["kind"], "session");
+        assert_eq!(json["methods"][1]["state"]["kind"], "file");
+        assert_eq!(json["methods"][2]["state"]["kind"], "fields");
+    }
+
+    #[test]
+    fn a_configured_required_field_makes_the_fields_method_usable() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let manifest = auth_manifest("ACME_CREDENTIAL_SOURCE");
+        let auth = auth_setup(temp.path(), "instance", &manifest, &auth_fields(true))
+            .expect("auth setup")
+            .expect("declared methods");
+        assert_eq!(
+            auth.methods[2].state,
+            ProviderAuthMethodState::Fields { configured: true }
+        );
+    }
+
+    #[test]
+    fn methods_are_not_offered_without_their_select_parameter() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let manifest = auth_manifest("ACME_OTHER_SELECT");
+        assert!(auth_setup(temp.path(), "instance", &manifest, &auth_fields(false))
+            .expect("auth setup")
+            .is_none());
+
+        let mut plain = auth_manifest("ACME_CREDENTIAL_SOURCE");
+        plain.auth = None;
+        assert!(auth_setup(temp.path(), "instance", &plain, &auth_fields(false))
+            .expect("auth setup")
+            .is_none());
+    }
 
     fn setup_provider(temp: &tempfile::TempDir, with_required_secret: bool) -> ProviderConfig {
         let provider_dir = temp.path().join("providers/remote/setup-provider");

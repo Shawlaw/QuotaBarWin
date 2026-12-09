@@ -450,7 +450,6 @@ fn validate_installed_provider(options: &ValidationOptions) -> Result<Validation
         }
     }
     if options.run_script {
-        let config_dir = config_path.parent().unwrap_or_else(|| Path::new("."));
         let result = run_remote_provider(
             id,
             name,
@@ -461,7 +460,7 @@ fn validate_installed_provider(options: &ValidationOptions) -> Result<Validation
             version.as_deref(),
             global_proxy.as_ref(),
             *timeout_seconds,
-            config_dir,
+            &config_path,
             env_vars,
             window_label_overrides,
             visible_window_ids,

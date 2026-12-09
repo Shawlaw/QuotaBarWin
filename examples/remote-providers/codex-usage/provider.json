@@ -2,21 +2,159 @@
   "schemaVersion": 2,
   "id": "codex-usage",
   "displayName": "Codex Usage",
-  "version": "1.2.1",
-  "minAppVersion": "1.1.0",
-  "description": "ChatGPT/Codex 5h and weekly usage via remote provider script.",
+  "version": "1.3.0",
+  "minAppVersion": "1.10.0",
+  "description": "ChatGPT/Codex 5h and weekly usage with independent ChatGPT sign-in or local Codex credentials.",
   "runtime": "builtin-js",
   "entry": "provider.js",
   "requiredEnvVars": [],
   "output": "provider-snapshot-v1",
   "permissions": [
+    "auth:session",
+    "env:CODEX_CREDENTIAL_SOURCE",
     "fs:~/.codex/auth.json",
     "fs:env:CODEX_AUTH_FILE",
     "env:CODEX_ACCESS_TOKEN",
     "env:CODEX_ACCOUNT_ID",
     "env:CODEX_AUTH_FILE",
+    "net:https://auth.openai.com",
     "net:https://chatgpt.com"
   ],
+  "auth": {
+    "deviceCode": {
+      "verificationUrl": "https://auth.openai.com/codex/device",
+      "lifetimeSeconds": 900,
+      "hint": "If prompted, enable device code authorization in ChatGPT Settings → Security.",
+      "localized": {
+        "zh-CN": {
+          "hint": "如有提示，请前往 ChatGPT 的「设置 → 安全」启用设备代码授权。"
+        }
+      },
+      "start": {
+        "url": "https://auth.openai.com/api/accounts/deviceauth/usercode",
+        "body": {
+          "client_id": "{clientId}"
+        },
+        "deviceCodeField": "device_auth_id",
+        "userCodeField": "user_code",
+        "intervalField": "interval"
+      },
+      "poll": {
+        "url": "https://auth.openai.com/api/accounts/deviceauth/token",
+        "body": {
+          "device_auth_id": "{deviceCode}",
+          "user_code": "{userCode}"
+        },
+        "pendingStatus": [
+          403,
+          404
+        ],
+        "grant": {
+          "authorizationCodeField": "authorization_code",
+          "codeVerifierField": "code_verifier"
+        }
+      },
+      "exchange": {
+        "url": "https://auth.openai.com/oauth/token",
+        "form": true,
+        "body": {
+          "grant_type": "authorization_code",
+          "client_id": "{clientId}",
+          "code": "{authorizationCode}",
+          "redirect_uri": "{redirectUri}",
+          "code_verifier": "{codeVerifier}"
+        }
+      }
+    },
+    "clientId": "app_EMoamEEZ73f0CkXaXp7hrann",
+    "redirectUri": "https://auth.openai.com/deviceauth/callback",
+    "refresh": {
+      "url": "https://auth.openai.com/oauth/token",
+      "body": {
+        "grant_type": "refresh_token",
+        "client_id": "{clientId}",
+        "refresh_token": "{refreshToken}"
+      }
+    },
+    "tokens": {
+      "accessToken": "access_token",
+      "refreshToken": "refresh_token",
+      "idToken": "id_token",
+      "expiresIn": "expires_in"
+    },
+    "accountClaim": "https://api.openai.com/auth/chatgpt_account_id",
+    "request": {
+      "origins": [
+        "https://chatgpt.com"
+      ],
+      "headers": [
+        {
+          "name": "Authorization",
+          "value": "Bearer {accessToken}"
+        },
+        {
+          "name": "ChatGPT-Account-Id",
+          "value": "{account}"
+        }
+      ]
+    },
+    "methods": {
+      "field": "CODEX_CREDENTIAL_SOURCE",
+      "list": [
+        {
+          "id": "chatgpt",
+          "kind": "session",
+          "label": "Sign in with ChatGPT",
+          "description": "Sign in to the ChatGPT account to monitor. No local Codex is needed.",
+          "localized": {
+            "zh-CN": {
+              "label": "ChatGPT 登录",
+              "description": "独立登录要监控的 ChatGPT 账号，不依赖本机的 Codex。"
+            }
+          },
+          "fields": []
+        },
+        {
+          "id": "local",
+          "kind": "file",
+          "label": "Local Codex credentials",
+          "description": "Reads ~/.codex/auth.json, which Codex Desktop or the CLI creates when you sign in.",
+          "path": "~/.codex/auth.json",
+          "accessTokenPointer": "tokens.access_token",
+          "expiredHint": "Its access token has expired. Codex Desktop or the CLI renews it only while running; sign in with ChatGPT instead if they stay closed.",
+          "localized": {
+            "zh-CN": {
+              "label": "本机 Codex 凭据",
+              "description": "读取 ~/.codex/auth.json，登录 Codex 桌面端或 CLI 后会生成。",
+              "expiredHint": "其中的访问令牌已过期。只有 Codex 桌面端或 CLI 运行时才会续期；平时不开的话，建议改用 ChatGPT 登录。"
+            }
+          },
+          "fields": []
+        },
+        {
+          "id": "manual",
+          "kind": "fields",
+          "label": "Enter manually",
+          "description": "Provide an access token or an auth file yourself.",
+          "localized": {
+            "zh-CN": {
+              "label": "手动填写",
+              "description": "自行提供 access token 或 auth 文件路径。"
+            }
+          },
+          "fields": [
+            "CODEX_ACCESS_TOKEN",
+            "CODEX_ACCOUNT_ID",
+            "CODEX_AUTH_FILE"
+          ],
+          "requiredFields": [
+            "CODEX_ACCESS_TOKEN",
+            "CODEX_AUTH_FILE"
+          ]
+        }
+      ]
+    }
+  },
   "defaultConfig": {
     "name": "Codex",
     "windowLabelOverrides": {
@@ -26,12 +164,24 @@
   },
   "parameters": [
     {
+      "name": "CODEX_CREDENTIAL_SOURCE",
+      "label": "Credential source",
+      "kind": "select",
+      "required": false,
+      "options": [
+        "chatgpt",
+        "local",
+        "manual"
+      ],
+      "description": "Where the usage request takes its credentials: chatgpt (the ChatGPT sign-in from the setup page), local (the current user's ~/.codex/auth.json), or manual (the access token and auth file below). Empty keeps the automatic order: ChatGPT sign-in, manual credentials, then the local file."
+    },
+    {
       "name": "CODEX_ACCESS_TOKEN",
       "label": "Codex access token",
       "kind": "secret",
       "required": false,
       "defaultValue": "${secret:CODEX_ACCESS_TOKEN}",
-      "description": "Optional override. By default the provider reads the local Codex auth file.",
+      "description": "Access token for the manual credential source.",
       "helpUrl": "https://help.openai.com/",
       "advanced": true
     },
@@ -41,7 +191,7 @@
       "kind": "string",
       "required": false,
       "defaultValue": "${secret:CODEX_ACCOUNT_ID}",
-      "description": "Optional account id override when the local Codex auth file is not enough.",
+      "description": "Optional account id for the manual access token.",
       "advanced": true
     },
     {
@@ -50,7 +200,7 @@
       "kind": "string",
       "required": false,
       "placeholder": "C:\\Users\\you\\.codex\\auth.json",
-      "description": "Optional path to a Codex auth.json file.",
+      "description": "Optional path to a Codex auth.json file for the manual credential source.",
       "advanced": true
     },
     {
@@ -64,6 +214,6 @@
     }
   ],
   "checksums": {
-    "source": "sha256:be891ff4eec7f9db4d41d3e0628554a99184e638fcbd443b873cde4aba3cd69e"
+    "source": "sha256:8bc6a61fe85d89ac3c3587b9ad6bed231b8aa92b3ed36a0a8a4fd9582e3a4d89"
   }
 }

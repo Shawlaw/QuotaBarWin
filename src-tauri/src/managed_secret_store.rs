@@ -413,7 +413,7 @@ fn ensure_parent(path: &Path) -> Result<(), String> {
         .map_err(|error| format!("Unable to create managed secret directory: {error}"))
 }
 
-fn write_payload_atomic(path: &Path, payload: &[u8]) -> Result<(), String> {
+pub(crate) fn write_payload_atomic(path: &Path, payload: &[u8]) -> Result<(), String> {
     ensure_parent(path)?;
     let temp_path = temporary_path(path);
     let write_result = (|| {

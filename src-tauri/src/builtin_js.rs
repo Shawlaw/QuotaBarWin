@@ -3,7 +3,7 @@ use std::{
     error::Error as StdError,
     fs,
     io::Read,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     logger::{LogLevel, LogSink},
     proxy::build_http_client,
+    provider_auth::{self, AuthSpec, SESSION_PERMISSION},
     redact::{redact_sensitive, redact_sensitive_values},
     remote_provider::ProviderManifest,
 };
@@ -49,6 +50,7 @@ pub struct BuiltinJsCapabilities {
     env_prefixes: Vec<String>,
     file_permissions: Vec<FilePermission>,
     network_permissions: Vec<NetworkPermission>,
+    auth_session: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -104,6 +106,8 @@ struct BuiltinJsHost {
     sensitive_values: Vec<String>,
     capabilities: BuiltinJsCapabilities,
     home_dir: Option<PathBuf>,
+    config_path: Option<PathBuf>,
+    auth_spec: Option<AuthSpec>,
     deadline: Instant,
     proxy_url: Option<String>,
     log: Option<LogSink>,
@@ -118,6 +122,9 @@ pub fn validate_builtin_js_manifest(manifest: &ProviderManifest) -> Result<(), S
     }
 
     let capabilities = BuiltinJsCapabilities::from_permissions(&manifest.permissions)?;
+    if capabilities.auth_session && manifest.auth.is_none() {
+        return Err("auth:session permission needs an auth block in the manifest".to_string());
+    }
     for name in &manifest.required_env_vars {
         if !capabilities.allows_env(name) {
             return Err(format!(
@@ -168,8 +175,12 @@ impl BuiltinJsCapabilities {
                     .push(parse_network_permission(value)?);
                 continue;
             }
+            if permission == SESSION_PERMISSION {
+                result.auth_session = true;
+                continue;
+            }
             return Err(format!(
-                "unsupported builtin-js permission '{permission}'; supported prefixes are env:, env-prefix:, fs:, fs:env:, and net:"
+                "unsupported builtin-js permission '{permission}'; supported permissions are env:, env-prefix:, fs:, fs:env:, net:, and auth:session"
             ));
         }
         Ok(result)
@@ -357,6 +368,77 @@ impl BuiltinJsHost {
         .map_err(|error| format!("builtin-js could not encode HTTP response: {error}"))
     }
 
+    /// The manifest's session declaration, once the `auth:session` permission
+    /// was granted. The script never sees the session itself.
+    fn auth_spec(&self) -> Result<&AuthSpec, String> {
+        if !self.capabilities.auth_session {
+            return Err(
+                "builtin-js session access is not permitted; declare the auth:session permission"
+                    .to_string(),
+            );
+        }
+        self.auth_spec
+            .as_ref()
+            .ok_or_else(|| "builtin-js session access needs an auth block in the manifest".to_string())
+    }
+
+    /// `qb.auth.signedIn()`: whether this instance has a connected session.
+    fn session_signed_in(&self) -> Result<bool, String> {
+        self.auth_spec()?;
+        let Some(config_path) = &self.config_path else {
+            return Ok(false);
+        };
+        provider_auth::signed_in(config_path, &self.provider_id)
+    }
+
+    /// `qb.auth.request(url, options)`: the `qb.http.request` contract with
+    /// the stored sign-in session attached by the host.
+    fn authenticated_http_request(&self, raw_url: &str, raw_options: &str) -> Result<String, String> {
+        let spec = self.auth_spec()?;
+        if self.deadline <= Instant::now() {
+            return Err("builtin-js provider timed out".to_string());
+        }
+        let Some(config_path) = &self.config_path else {
+            return Err("This Provider has no signed-in session. Sign in from its setup page.".to_string());
+        };
+        let options: JsHttpOptions = serde_json::from_str(raw_options)
+            .map_err(|error| format!("builtin-js http options must be JSON: {error}"))?;
+        let method = options
+            .method
+            .as_deref()
+            .unwrap_or("GET")
+            .to_ascii_uppercase();
+        let body = options.body.unwrap_or_default();
+        if body.len() > MAX_HTTP_REQUEST_BODY_BYTES {
+            return Err(format!(
+                "builtin-js http request body exceeds {MAX_HTTP_REQUEST_BODY_BYTES} bytes"
+            ));
+        }
+        let extra_headers: Vec<(String, String)> = options.headers.into_iter().collect();
+        let response = provider_auth::authenticated_request(
+            config_path,
+            &self.provider_id,
+            spec,
+            &method,
+            raw_url,
+            &extra_headers,
+            &body,
+            self.proxy_url.as_deref(),
+            self.deadline,
+        )?;
+        if response.body.len() > MAX_HTTP_RESPONSE_BYTES {
+            return Err(format!(
+                "builtin-js HTTP response exceeds {MAX_HTTP_RESPONSE_BYTES} bytes"
+            ));
+        }
+        serde_json::to_string(&JsHttpResponse {
+            ok: (200..300).contains(&response.status),
+            status: response.status,
+            body: response.body,
+        })
+        .map_err(|error| format!("builtin-js could not encode HTTP response: {error}"))
+    }
+
     fn write_log(&self, raw_entry: &str) {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(raw_entry) else {
             return;
@@ -449,7 +531,15 @@ fn request_error_cause(error: &reqwest::Error) -> String {
     cause
 }
 
+#[cfg(test)]
 pub fn run_builtin_js_provider(run: BuiltinJsRun<'_>) -> Result<BuiltinJsResult, String> {
+    run_builtin_js_provider_with_config(run, None)
+}
+
+pub(crate) fn run_builtin_js_provider_with_config(
+    run: BuiltinJsRun<'_>,
+    config_path: Option<&Path>,
+) -> Result<BuiltinJsResult, String> {
     validate_builtin_js_manifest(run.manifest)?;
     let started = Instant::now();
     let timeout = run.timeout.max(Duration::from_millis(1));
@@ -483,6 +573,8 @@ pub fn run_builtin_js_provider(run: BuiltinJsRun<'_>) -> Result<BuiltinJsResult,
         sensitive_values: run.sensitive_values.to_vec(),
         capabilities: BuiltinJsCapabilities::from_permissions(&run.manifest.permissions)?,
         home_dir: current_home_dir(),
+        config_path: config_path.map(Path::to_path_buf),
+        auth_spec: run.manifest.auth.clone(),
         deadline,
         proxy_url: run.proxy_url.map(str::to_string),
         log: run.log.cloned(),
@@ -548,6 +640,24 @@ fn install_host_functions(
             http_host
                 .http_request(&url, &options)
                 .map_err(|error| Error::new_from_js_message("builtin-js", "http", error))
+        })?,
+    )?;
+    let session_host = host.clone();
+    globals.set(
+        "__qb_auth_signed_in",
+        Function::new(ctx.clone(), move || {
+            session_host
+                .session_signed_in()
+                .map_err(|error| Error::new_from_js_message("builtin-js", "auth", error))
+        })?,
+    )?;
+    let auth_host = host.clone();
+    globals.set(
+        "__qb_auth_request",
+        Function::new(ctx.clone(), move |url: String, options: String| {
+            auth_host
+                .authenticated_http_request(&url, &options)
+                .map_err(|error| Error::new_from_js_message("builtin-js", "auth", error))
         })?,
     )?;
     let log_host = host.clone();
@@ -620,7 +730,7 @@ fn parse_network_permission(value: &str) -> Result<NetworkPermission, String> {
     })
 }
 
-fn current_home_dir() -> Option<PathBuf> {
+pub(crate) fn current_home_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
@@ -648,6 +758,10 @@ const qb = Object.freeze({
   fs: Object.freeze({ readText: (path) => __qb_read_text(String(path)) }),
   http: Object.freeze({
     request: (url, options = {}) => JSON.parse(__qb_http_request(String(url), JSON.stringify(options)))
+  }),
+  auth: Object.freeze({
+    signedIn: () => __qb_auth_signed_in(),
+    request: (url, options = {}) => JSON.parse(__qb_auth_request(String(url), JSON.stringify(options)))
   }),
   now: () => __qb_now(),
   timezone: () => __qb_timezone(),
@@ -677,6 +791,7 @@ mod tests {
             permissions: permissions.iter().map(|value| value.to_string()).collect(),
             default_config: ManifestDefaultConfig::default(),
             parameters: Vec::<ProviderParameter>::new(),
+            auth: None,
             checksums: Checksums::default(),
         }
     }
@@ -710,6 +825,80 @@ mod tests {
         assert!(validate_builtin_js_manifest(&manifest).is_ok());
         manifest.output = "app-snapshot-v1".to_string();
         assert!(validate_builtin_js_manifest(&manifest).is_err());
+    }
+
+    fn auth_spec() -> AuthSpec {
+        serde_json::from_value(serde_json::json!({
+            "deviceCode": {
+                "verificationUrl": "https://auth.example.test/device",
+                "start": {
+                    "url": "https://auth.example.test/code",
+                    "body": { "client_id": "{clientId}" },
+                    "deviceCodeField": "device_code",
+                    "userCodeField": "user_code"
+                },
+                "poll": {
+                    "url": "https://auth.example.test/token",
+                    "body": { "device_code": "{deviceCode}" },
+                    "pendingStatus": [404]
+                }
+            },
+            "clientId": "test-client",
+            "refresh": {
+                "url": "https://auth.example.test/token",
+                "body": { "grant_type": "refresh_token", "refresh_token": "{refreshToken}" }
+            },
+            "request": {
+                "origins": ["https://api.example.test"],
+                "headers": [{ "name": "Authorization", "value": "Bearer {accessToken}" }]
+            }
+        }))
+        .expect("auth spec")
+    }
+
+    #[test]
+    fn session_access_needs_the_permission_and_an_auth_block() {
+        let mut manifest = manifest(&[SESSION_PERMISSION]);
+        assert!(
+            validate_builtin_js_manifest(&manifest).is_err(),
+            "the permission without an auth block is rejected"
+        );
+
+        manifest.auth = Some(auth_spec());
+        assert!(validate_builtin_js_manifest(&manifest).is_ok());
+        let env = HashMap::new();
+        let run = BuiltinJsRun {
+            provider_id: "second-account",
+            provider_name: "Second account",
+            manifest: &manifest,
+            source: "function main(qb) { return { signedIn: qb.auth.signedIn() }; }",
+            env: &env,
+            sensitive_values: &[],
+            timeout: Duration::from_secs(2),
+            proxy_url: None,
+            log: None,
+        };
+        // Without a config path there is never a stored session.
+        let result = run_builtin_js_provider(run.clone()).expect("result");
+        assert_eq!(result.json, r#"{"signedIn":false}"#);
+
+        let denied = run_builtin_js_provider(BuiltinJsRun {
+            source: "function main(qb) { return { body: qb.auth.request('https://api.example.test/usage').body }; }",
+            ..run.clone()
+        })
+        .expect_err("a request without a session fails");
+        assert!(denied.contains("no signed-in session"), "{denied}");
+
+        // An auth block without the permission keeps the API closed.
+        let mut undeclared = manifest.clone();
+        undeclared.permissions.clear();
+        let denied = run_builtin_js_provider(BuiltinJsRun {
+            manifest: &undeclared,
+            source: "function main(qb) { return { value: qb.auth.signedIn() }; }",
+            ..run
+        })
+        .expect_err("an undeclared host call must fail");
+        assert!(denied.contains("not permitted"), "{denied}");
     }
 
     #[test]
@@ -847,6 +1036,8 @@ mod tests {
             sensitive_values: Vec::new(),
             capabilities,
             home_dir: Some(temp.path().to_path_buf()),
+            config_path: None,
+            auth_spec: None,
             deadline: Instant::now() + Duration::from_secs(1),
             proxy_url: None,
             log: None,

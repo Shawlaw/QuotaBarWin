@@ -1146,6 +1146,128 @@ button:disabled {
   padding-top: 12px;
 }
 
+/* The auth method choice: parallel options that open only while selected, so
+   they read as alternatives rather than a stack of unrelated fields. */
+.provider-setup__sources {
+  border: 0;
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  min-inline-size: 0;
+  padding: 0;
+}
+
+.provider-setup__sources > legend {
+  color: var(--qb-text-label);
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 6px;
+  padding: 0;
+}
+
+.provider-setup__source {
+  border: 1px solid var(--qb-border);
+  border-radius: 8px;
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.provider-setup__source--selected {
+  background: var(--qb-surface);
+  border-color: var(--qb-accent);
+}
+
+/* Out-specify `.settings-panel label`, which makes every label a grid. */
+.provider-setup .provider-setup__source-option {
+  align-items: flex-start;
+  color: var(--qb-text);
+  cursor: pointer;
+  display: flex;
+  font-size: 13px;
+  font-weight: 500;
+  gap: 10px;
+}
+
+.provider-setup__source-option input[type="radio"] {
+  accent-color: var(--qb-accent);
+  flex: none;
+  height: 16px;
+  margin: 2px 0 0;
+  min-height: 16px;
+  padding: 0;
+  width: 16px;
+}
+
+.provider-setup__source-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.provider-setup__source-label {
+  color: var(--qb-text-heading);
+  font-weight: 600;
+}
+
+.provider-setup__source-body,
+.provider-setup__sign-in,
+.provider-setup__method-fields {
+  display: grid;
+  gap: 8px;
+}
+
+.provider-setup__source-body {
+  border-top: 1px solid var(--qb-border);
+  margin-left: 26px;
+  padding-top: 10px;
+}
+
+.provider-setup__sign-in .provider-setup__actions {
+  flex-wrap: wrap;
+}
+
+/* The device code and its copy button sit on one line; the dot pulses while
+   the host waits for the authorization. */
+.provider-setup__device-code {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.provider-setup__device-code code {
+  font-size: 14px;
+  letter-spacing: 0.04em;
+}
+
+.provider-setup__polling {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+}
+
+.provider-setup__poll-dot {
+  animation: provider-sign-in-pulse 1.4s ease-in-out infinite;
+  background: var(--qb-accent);
+  border-radius: 50%;
+  flex: none;
+  height: 8px;
+  width: 8px;
+}
+
+@keyframes provider-sign-in-pulse {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .provider-setup__poll-dot {
+    animation: none;
+  }
+}
+
 .provider-setup__state {
   display: inline-flex;
   font-size: 0.9em;
@@ -1165,8 +1287,46 @@ button:disabled {
   color: var(--qb-setup-danger-text);
 }
 
-.provider-setup__preview {
+/* The status block sits in the same column as the form, between the form and
+   the footer actions, instead of on the page's left edge. */
+.provider-setup__status {
+  border: 1px solid var(--qb-border);
+  border-left-width: 3px;
+  border-radius: 8px;
+  display: grid;
+  font-size: 13px;
+  gap: 2px;
+  line-height: 1.5;
+  margin-inline: auto;
   max-width: 620px;
+  padding: 10px 12px;
+  width: 100%;
+}
+
+.provider-setup__status-title {
+  font-weight: 600;
+}
+
+.provider-setup__status-detail {
+  color: var(--qb-text-secondary);
+}
+
+.provider-setup__status--success {
+  background: var(--qb-success-bg);
+  border-color: var(--qb-success-border);
+  color: var(--qb-success-text);
+}
+
+.provider-setup__status--error {
+  background: var(--qb-danger-bg);
+  border-color: var(--qb-danger-border);
+  color: var(--qb-danger-text);
+}
+
+.provider-setup__status--info {
+  background: var(--qb-info-bg);
+  border-color: var(--qb-info-border);
+  color: var(--qb-info-text);
 }
 
 .path-field {

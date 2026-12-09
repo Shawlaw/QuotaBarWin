@@ -2435,8 +2435,15 @@ fn copy_dir_recursive(source: &Path, destination: &Path) -> Result<(), String> {
     let entries = fs::read_dir(source).map_err(|error| error.to_string())?;
     for entry in entries {
         let entry = entry.map_err(|error| error.to_string())?;
+        let name = entry.file_name();
+        // A sign-in session belongs to one installation. A second copy could
+        // renew and rotate the release installation's session while both
+        // apps run.
+        if name.eq_ignore_ascii_case(crate::provider_auth::SESSION_FILE_NAME) {
+            continue;
+        }
         let file_type = entry.file_type().map_err(|error| error.to_string())?;
-        let destination_path = destination.join(entry.file_name());
+        let destination_path = destination.join(name);
         if file_type.is_dir() {
             copy_dir_recursive(&entry.path(), &destination_path)?;
         } else {
@@ -4735,6 +4742,10 @@ mod tests {
             "token",
         )
         .expect("write secret");
+        let session_file = Path::new("secrets/providers/inst")
+            .join(crate::provider_auth::SESSION_FILE_NAME);
+        fs::write(source.join(&session_file), "encrypted fixture")
+            .expect("write session fixture");
         fs::write(
             source
                 .join("providers")
@@ -4748,6 +4759,7 @@ mod tests {
 
         clone_release_config_files(&source, &target).expect("clone");
 
+        assert!(!target.join(&session_file).exists());
         assert!(target.join(CONFIG_FILE_NAME).exists());
         assert!(target
             .join("secrets")

@@ -4,20 +4,7 @@ const CODEX_WEEKLY_WINDOW_SECONDS = 7 * 24 * 60 * 60;
 
 function main(qb) {
   logStep(qb, "info", "provider.start", "Codex provider started");
-  const auth = readCodexAuth(qb);
-  const explicitToken = qb.env.getOptional("CODEX_ACCESS_TOKEN");
-  const explicitAccountId = qb.env.getOptional("CODEX_ACCOUNT_ID");
-  const token = explicitToken || auth.accessToken;
-  const accountId = explicitAccountId || auth.accountId || "";
-  logStep(qb, "info", "auth.loaded", "Codex auth loaded", {
-    tokenSource: explicitToken ? "env" : auth.accessToken ? "auth-file" : "missing",
-    accountIdPresent: Boolean(accountId)
-  });
-  if (!token) {
-    throw new Error("Codex sign-in is required. Sign in with Codex or configure CODEX_ACCESS_TOKEN.");
-  }
-
-  const raw = fetchCodexUsage(qb, token.trim(), accountId.trim());
+  const raw = readUsage(qb);
   const normalized = normalizeRateLimitWindows(raw.rate_limit);
   const windows = [];
   if (normalized.session) windows.push(windowFromUsage("5h", "5h", normalized.session));
@@ -40,8 +27,73 @@ function main(qb) {
   };
 }
 
-function readCodexAuth(qb) {
-  const override = qb.env.getOptional("CODEX_AUTH_FILE");
+// CODEX_CREDENTIAL_SOURCE selects where the credentials come from. "chatgpt",
+// "local" and "manual" are mutually exclusive; anything else keeps the
+// automatic order that configurations saved before the choice existed rely on.
+function readUsage(qb) {
+  const source = (qb.env.getOptional("CODEX_CREDENTIAL_SOURCE") || "").trim().toLowerCase();
+  if (source === "chatgpt") {
+    return fetchWithSession(qb);
+  }
+  if (source === "local") {
+    const auth = readCodexAuth(qb, null);
+    if (!auth.accessToken) {
+      throw new Error("Local Codex credentials were not found at ~/.codex/auth.json. Sign in to Codex Desktop or the CLI, or choose another credential source.");
+    }
+    return fetchUsingAuth(qb, auth.accessToken, auth.accountId, "auth-file");
+  }
+  if (source === "manual") {
+    const manual = readManualAuth(qb, false);
+    if (!manual.token && !manual.authFile) {
+      throw new Error("No manually entered credentials. Enter an access token or an auth file path, or choose another credential source.");
+    }
+    return fetchWithManualAuth(qb, manual, "The configured Codex auth file has no access token.");
+  }
+  return qb.auth.signedIn() ? fetchWithSession(qb) : fetchAutomatically(qb);
+}
+
+// Uses the session the host keeps for the ChatGPT sign-in. The tokens never
+// reach this script: the host attaches them to the request and renews them.
+function fetchWithSession(qb) {
+  if (!qb.auth.signedIn()) {
+    throw new Error("ChatGPT sign-in is required by the selected credential source. Sign in from the Codex Usage setup page, or choose another source.");
+  }
+  logStep(qb, "info", "auth.loaded", "Codex auth loaded", { tokenSource: "session" });
+  return parseUsageResponse(qb, qb.auth.request(CODEX_USAGE_URL, { headers: { "Accept": "application/json" } }));
+}
+
+// Automatic order: the entered access token, then the configured auth file,
+// then the current user's ~/.codex/auth.json.
+function fetchAutomatically(qb) {
+  const manual = readManualAuth(qb, true);
+  return fetchWithManualAuth(
+    qb,
+    manual,
+    "Missing credentials. Sign in to ChatGPT in Codex Usage setup, or configure local Codex credentials.",
+  );
+}
+
+function fetchWithManualAuth(qb, manual, missingError) {
+  const token = manual.token || manual.file.accessToken;
+  if (!token) throw new Error(missingError);
+  return fetchUsingAuth(qb, token, manual.accountId, manual.token ? "env" : "auth-file");
+}
+
+// Credentials entered by the user: an access token with an optional account
+// id, or the path to a Codex auth.json.
+function readManualAuth(qb, fallbackToDefaultFile) {
+  const authFile = (qb.env.getOptional("CODEX_AUTH_FILE") || "").trim();
+  const file = authFile
+    ? readCodexAuth(qb, authFile)
+    : fallbackToDefaultFile
+      ? readCodexAuth(qb, null)
+      : { accessToken: "", accountId: "" };
+  const token = (qb.env.getOptional("CODEX_ACCESS_TOKEN") || "").trim();
+  const accountId = (qb.env.getOptional("CODEX_ACCOUNT_ID") || file.accountId).trim();
+  return { token, accountId, authFile, file };
+}
+
+function readCodexAuth(qb, override) {
   const authPath = override || "~/.codex/auth.json";
   try {
     const auth = JSON.parse(qb.fs.readText(authPath));
@@ -59,17 +111,28 @@ function readCodexAuth(qb) {
   }
 }
 
+function fetchUsingAuth(qb, token, accountId, tokenSource) {
+  logStep(qb, "info", "auth.loaded", "Codex auth loaded", {
+    tokenSource,
+    accountIdPresent: Boolean(accountId)
+  });
+  return fetchCodexUsage(qb, token, accountId);
+}
+
 function fetchCodexUsage(qb, token, accountId) {
   const headers = { Authorization: `Bearer ${token}`, "User-Agent": "QuotaBarWin/1.1" };
   if (accountId) headers["ChatGPT-Account-Id"] = accountId;
   logStep(qb, "info", "usage.request.start", "Codex usage request started");
-  const response = qb.http.request(CODEX_USAGE_URL, { headers });
+  return parseUsageResponse(qb, qb.http.request(CODEX_USAGE_URL, { headers }));
+}
+
+function parseUsageResponse(qb, response) {
   logStep(qb, response.ok ? "info" : "warn", "usage.response", "Codex usage response received", {
     status: response.status,
     bodyBytes: response.body.length
   });
   if (!response.ok) {
-    throw new Error(`Codex usage API returned ${response.status}: ${response.body.slice(0, 160)}`);
+    throw new Error(`Codex usage API returned ${response.status}`);
   }
   const parsed = JSON.parse(response.body);
   logStep(qb, "info", "usage.parse.done", "Codex usage response parsed");

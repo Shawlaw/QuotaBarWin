@@ -189,6 +189,8 @@ function main(qb) {
 | `qb.env.get(name)` | `env:NAME` 或 `env-prefix:PREFIX_` | 读取已配置的值；未配置时抛错。`requiredEnvVars` 中的每项必须有匹配的 env permission。 |
 | `qb.env.getOptional(name)` | 同上 | 未配置时返回 `null`；未声明仍会抛错。适用于可选阈值或筛选项。 |
 | `qb.fs.readText(path)` | `fs:C:\exact\path`、`fs:~/.codex/auth.json` 或 `fs:env:NAME` | 只读 UTF-8 文本；宿主会规范化实际路径并拒绝未授权路径。`fs:env:NAME` 允许读取该环境变量指向的一个文件。 |
+| `qb.auth.signedIn()` | `auth:session` | 是否有可用的登录会话（已登录且未失效）。需要 manifest 声明 `auth` 块，见下文。 |
+| `qb.auth.request(url, options)` | `auth:session`，且 URL 的 origin 在 `auth.request.origins` 里 | 参数和返回值与 `qb.http.request` 相同；宿主附加上会话的请求头，并在需要时续期后重试一次。不跟随重定向。没有会话时抛错。 |
 | `qb.http.request(url, options)` | `net:http`、`net:https`，或精确 origin 如 `net:https://api.example.com` | 同步 HTTP 请求，返回 `{ status, ok, body }`。提供方专用代理或项目全局代理由宿主使用；脚本看不到代理凭据。请求体最多 1 MiB，响应文本最多 2 MiB。 |
 | `qb.now()` / `qb.timezone()` | 无 | 分别返回当前 UTC ISO 时间和本机 UTC 偏移（如 `UTC+08:00`）。 |
 | `qb.log(entry)` | 无 | 写入本地结构化应用日志。建议传 `{ level, stage, message }`，不要传 secret、token 或完整响应。 |
@@ -204,6 +206,88 @@ function main(qb) {
 问题和接口返回的错误状态码；配置了代理时还会标注 `(via the configured proxy)`，提示
 优先排查代理链路。日志和 UI 中出现的 URL 只保留 scheme、主机和端口，路径、查询串和
 凭据会被替换为 `[REDACTED]`，因此不要把凭据放在 URL 路径或查询串里。
+
+### 登录会话（`auth` 块）
+
+需要交互式登录的提供方可以在 manifest 里声明 `auth` 块。宿主只提供机制：按清单声明的步骤完成设备码登录、把会话按提供方实例加密保存、在 access token 临近到期或被接口拒绝时续期，以及让脚本用保存的会话发请求。端点、client id、字段名和请求头都写在清单里；token 不会交给脚本，宿主代码里也没有任何提供方专属的逻辑。
+
+```json
+{
+  "permissions": ["auth:session", "net:https://auth.example.com", "net:https://api.example.com"],
+  "auth": {
+    "deviceCode": {
+      "verificationUrl": "https://auth.example.com/device",
+      "start": {
+        "url": "https://auth.example.com/device/code",
+        "body": { "client_id": "{clientId}" },
+        "deviceCodeField": "device_code",
+        "userCodeField": "user_code",
+        "intervalField": "interval"
+      },
+      "poll": {
+        "url": "https://auth.example.com/device/token",
+        "body": { "device_code": "{deviceCode}", "user_code": "{userCode}" },
+        "pendingStatus": [400, 404]
+      }
+    },
+    "clientId": "public-client-id",
+    "refresh": {
+      "url": "https://auth.example.com/token",
+      "body": { "grant_type": "refresh_token", "refresh_token": "{refreshToken}" }
+    },
+    "request": {
+      "origins": ["https://api.example.com"],
+      "headers": [{ "name": "Authorization", "value": "Bearer {accessToken}" }]
+    }
+  }
+}
+```
+
+- 设备码登录分三步：`start` 申请设备码，`poll` 轮询到授权完成为止，可选的 `exchange` 把轮询拿到的授权码换成 token。标准设备码授权（轮询直接返回 token）不需要 `exchange`。每个步骤的 `body` 是字符串模板，`form: true` 表示以表单编码发送，默认 JSON。
+- `refresh` 用保存的 refresh token 换新的 access token。HTTP 401/403 和其他 4xx（429 除外）视为登录失效，宿主记为「需要重新登录」，不会反复重放失效的 refresh token；网络错误、5xx 和 429 只当作临时失败，会话保留。轮换后的 token 先落盘，再重试被拒绝的请求；续期成功后仍被拒绝，同样记为需要重新登录。
+- `tokens` 给出 token 响应里的字段名，默认是 `access_token`、`refresh_token`、`id_token`、`expires_in`。`accountClaim` 是一个 JWT claim 名，宿主从 id token（其次 access token）里读出账号标识，供请求头模板的 `{account}` 使用。
+- `request.origins` 列出脚本可以用会话访问的 origin；`auth` 块里出现的每个 origin 都必须同时出现在 `permissions` 的 `net:` 里。`request.headers` 是附带到 `qb.auth.request` 请求上的请求头模板。
+
+| 模板变量 | 含义 |
+|---|---|
+| `{clientId}`、`{redirectUri}` | 清单里的 `clientId` 和 `redirectUri` |
+| `{deviceCode}`、`{userCode}`、`{authorizationCode}`、`{codeVerifier}` | 设备码登录过程中的中间值 |
+| `{refreshToken}`、`{accessToken}`、`{account}` | 保存的会话 |
+
+会话保存在 `<配置目录>\secrets\providers\<实例>\.auth-session`，始终用 Windows DPAPI 加密，不受密钥存储明文/加密设置影响。脚本、密钥占位符、查看和复制都拿不到它；删除提供方时一并删除。清单决定了宿主把 token 发往哪些地址，所以 `auth` 块和提供方脚本一样，只应来自可信来源。
+
+#### 凭据来源选择
+
+一个提供方往往不止一种拿到凭据的方式。`auth.methods` 把它们声明为并列的选项，配置页会把这组选项渲染成单选，选中哪个就展开哪个的内容：
+
+```json
+"methods": {
+  "field": "EXAMPLE_CREDENTIAL_SOURCE",
+  "list": [
+    { "id": "account", "kind": "session", "label": "Sign in", "fields": [] },
+    {
+      "id": "local",
+      "kind": "file",
+      "label": "Local credentials",
+      "path": "~/.example/auth.json",
+      "accessTokenPointer": "tokens.access_token",
+      "fields": []
+    },
+    {
+      "id": "manual",
+      "kind": "fields",
+      "label": "Enter manually",
+      "fields": ["EXAMPLE_API_TOKEN"],
+      "requiredFields": ["EXAMPLE_API_TOKEN"]
+    }
+  ]
+}
+```
+
+- `field` 必须是清单里声明的 `select` 参数，它的 `options` 要包含所有方法 id。用户的选择保存在这个参数里；每种取值怎么读凭据由脚本自己决定，取值为空时的默认顺序也由脚本实现。
+- `session`：使用上面声明的登录会话，最多声明一个。`file`：读取本机的一个凭据文件，`path` 支持开头的 `~`，`accessTokenPointer` 是文件里的点分路径；宿主检测文件是否存在、其中的 token 是否已过期，并显示在选项上。`fields`：由用户填写，`fields` 列出的参数在该选项下渲染，`requiredFields` 中任一项已配置就算可用。
+- 选中某个方法后，运行器只解析该方法 `fields` 里的参数；没有选择时解析全部。切换到不需要手动凭据的方法后，失效的旧占位符不会再让刷新报错。
+- `label`、`description`、`hint`、`expiredHint` 是默认文案；`localized` 按应用语言（`en`、`zh-CN`）提供覆盖，例如 `"zh-CN": { "label": "手动填写" }`。
 
 ### 支持范围与非目标
 

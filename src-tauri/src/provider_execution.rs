@@ -609,7 +609,7 @@ pub(crate) fn run_provider_config(
                 version.as_deref(),
                 global_proxy,
                 timeout_seconds,
-                config_dir,
+                config_path,
                 &env_vars,
                 &window_label_overrides,
                 &visible_window_ids,
