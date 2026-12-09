@@ -32,7 +32,7 @@ Default documentation is Simplified Chinese: [README.md](README.md).
 
 - Platform: **Windows**
 - Distribution: **portable zip + single exe**
-- Current version: **v1.10.0**
+- Current version: **v1.11.0**
 - Stack: Tauri 2, Rust 2021, React 19, TypeScript, Vite
 - Current config schema version: **29**
 
@@ -107,6 +107,8 @@ Release packages already embed the project-maintained Providers: the first launc
 ### 4. Configure Credentials
 
 After installation, enter the account name and required API Key in the form, then click **Save and test**. On success the Provider is enabled automatically and shows a short quota preview. On failure, the safely saved configuration is retained and the form offers a retry path.
+
+**Sign in with a device code:** Providers that need an account sign-in (today Codex Usage) offer **Sign in with ChatGPT** on the setup page. Click **Sign in**, copy the device code, open the verification page, and enter it; once you finish, the app stores the sign-in and renews it, so Codex Desktop or the CLI does not have to run on the machine. When a local `~/.codex/auth.json` is detected the page selects **Local Codex credentials** by default; choose **Sign in with ChatGPT** to switch. The runtime proxy is used for the sign-in and its renewal as well; see section 5.
 
 The normal path does not require creating a `secrets` directory or txt file, entering `${secret:...}`, or editing raw environment variables. The app writes every account's secret automatically to:
 
@@ -199,6 +201,7 @@ The CLI can also validate Provider configuration, manifest, source checksum, and
 - Includes a local HTTP API and a JSON CLI for agents and scripts, with refresh, cached reads, and remaining-percent threshold decisions.
 - Supports per-Provider manual refresh and global interval-based auto refresh. If a refresh fails, the app keeps displaying any cached quota and marks it as stale.
 - Providers refresh concurrently (up to 8 at a time) and each account updates as soon as it finishes. Opening the tray popup or the main window shows the cached quota immediately instead of waiting for the whole batch; screenshots, scrolling, and settings stay usable during a refresh. Changing an account's credentials or Provider source drops that account's old data and fetches it again right away.
+- Device-code sign-in: Providers that need an account can be signed in to from the setup page, the device code is copied with one click, and the app stores the sign-in encrypted and renews it, so Codex Usage no longer depends on a running Codex on the machine.
 - In-app event history records app starts/updates, quota resets/unexpected recoveries/exhaustion/low quota, and Provider failures/recoveries; stored locally, filterable, and clearable.
 - Supports event notifications via Windows toasts (body includes the event time) and webhooks (JSON POST, with an optional custom body template), with per-event-type selection and a test-notification button.
 - Includes Windows tray integration, hidden startup, single-instance behavior, and a resizable tray popup.

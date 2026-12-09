@@ -3,7 +3,7 @@
   "id": "codex-usage",
   "displayName": "Codex Usage",
   "version": "1.3.0",
-  "minAppVersion": "1.10.0",
+  "minAppVersion": "1.11.0",
   "description": "ChatGPT/Codex 5h and weekly usage with independent ChatGPT sign-in or local Codex credentials.",
   "runtime": "builtin-js",
   "entry": "provider.js",

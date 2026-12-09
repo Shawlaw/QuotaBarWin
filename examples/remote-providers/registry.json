@@ -14,7 +14,7 @@
     {
       "id": "codex-usage",
       "providerUrl": "codex-usage/provider.json",
-      "checksum": "sha256:742c3336e51ee2065d342501ba25c19c328d3dbf96555d081238ec4292d16c39"
+      "checksum": "sha256:c3c8921807602193b8a4e52bc978aa0370ec74c2dc014e85e3e79be0820463eb"
     },
     {
       "id": "opencode-go",

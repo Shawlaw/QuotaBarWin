@@ -67,6 +67,20 @@ past releases; verify them before pushing a release tag.
 - Screenshots age. `assets/screenshots/readme-zh-*.png` are referenced by both
   READMEs; a release that reshapes the Settings page or tray popup needs fresh
   screenshots. Tell the maintainer when they must be captured manually.
+- A provider manifest that uses something released clients cannot parse (a new
+  permission, a new manifest block) must raise that provider's `minAppVersion`
+  to the app version being released, inside the `chore(release): prepare`
+  commit, and the registry checksum and the embedded bundle are regenerated
+  with it. The registry on `main` is what released clients read, and
+  `check_remote_updates` fails as a whole as soon as one manifest fails to
+  validate, so a manifest that ships without the bump breaks the update check
+  of every released client until the app is upgraded. `cargo test` rejects an
+  example manifest whose `minAppVersion` exceeds the app's own version, which
+  is why the bump can only land together with the version fields. v1.11.0 hit
+  this with Codex Usage 1.3.0's `auth:session`.
+- Installed Providers never upgrade themselves. When a release's feature needs
+  a new provider script version, the release notes must say that the user has
+  to check and apply the Provider updates after upgrading the app.
 
 ## Source Of Truth
 
