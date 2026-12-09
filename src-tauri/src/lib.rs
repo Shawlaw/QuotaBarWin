@@ -22,6 +22,7 @@ mod managed_secret_store;
 mod notifications;
 #[cfg(test)]
 mod productization;
+mod provider_auth;
 mod provider_bootstrap;
 mod provider_cache_generation;
 mod provider_error;
@@ -339,6 +340,10 @@ pub fn run() {
             set_network_proxy,
             test_network_proxy,
             get_provider_setup,
+            provider_setup::start_provider_sign_in,
+            provider_setup::poll_provider_sign_in,
+            provider_setup::cancel_provider_sign_in,
+            provider_setup::disconnect_provider_sign_in,
             save_provider_setup,
             test_provider_setup,
             provider_secret_commands::adopt_parameter_as_managed_secret,

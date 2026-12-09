@@ -103,6 +103,10 @@ pub struct ProviderManifest {
     pub default_config: ManifestDefaultConfig,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parameters: Vec<ProviderParameter>,
+    /// Sign-in session and credential-source declaration. Only a
+    /// `builtin-js` Provider may declare it; see `provider_auth.rs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<crate::provider_auth::AuthSpec>,
     #[serde(default)]
     pub checksums: Checksums,
 }
@@ -491,6 +495,12 @@ fn validate_manifest(manifest: &ProviderManifest) -> Result<(), RemoteProviderEr
         crate::builtin_js::validate_builtin_js_manifest(manifest)
             .map_err(RemoteProviderError::InvalidManifest)?;
     }
+    // The engine's rules cover the auth block itself, including that only a
+    // builtin-js manifest may declare one.
+    if manifest.auth.is_some() {
+        crate::provider_auth::validate_auth_spec(manifest)
+            .map_err(RemoteProviderError::InvalidManifest)?;
+    }
     Ok(())
 }
 
@@ -554,7 +564,7 @@ fn validate_parameters(parameters: &[ProviderParameter]) -> Result<(), RemotePro
     Ok(())
 }
 
-fn validate_remote_manifest(manifest: &ProviderManifest) -> Result<(), RemoteProviderError> {
+pub(crate) fn validate_remote_manifest(manifest: &ProviderManifest) -> Result<(), RemoteProviderError> {
     validate_manifest(manifest)?;
     if is_builtin_js_runtime(&manifest.runtime)
         && manifest.schema_version != BUILTIN_JS_PROVIDER_MANIFEST_SCHEMA_VERSION
@@ -1280,6 +1290,7 @@ mod tests {
             permissions: vec![],
             default_config: ManifestDefaultConfig::default(),
             parameters: vec![],
+            auth: None,
             checksums: Checksums::default(),
         };
         assert!(matches!(
@@ -1337,6 +1348,7 @@ mod tests {
             permissions: vec![],
             default_config: ManifestDefaultConfig::default(),
             parameters: vec![],
+            auth: None,
             checksums: Checksums::default(),
         };
         assert!(matches!(
@@ -1510,6 +1522,7 @@ mod tests {
             permissions: vec![],
             default_config: ManifestDefaultConfig::default(),
             parameters: vec![],
+            auth: None,
             checksums: Checksums {
                 source: Some(compute_checksum("// source")),
             },
@@ -1551,6 +1564,7 @@ mod tests {
             permissions: vec![],
             default_config: ManifestDefaultConfig::default(),
             parameters: vec![],
+            auth: None,
             checksums: Checksums {
                 source: Some(compute_checksum("// source v1")),
             },
@@ -1630,6 +1644,7 @@ mod tests {
             permissions: vec![],
             default_config: ManifestDefaultConfig::default(),
             parameters: vec![],
+            auth: None,
             checksums: Checksums {
                 source: Some(source_checksum.clone()),
             },
@@ -1704,6 +1719,7 @@ mod tests {
             permissions: vec![],
             default_config: ManifestDefaultConfig::default(),
             parameters: vec![],
+            auth: None,
             checksums: Checksums {
                 source: Some(source_checksum.clone()),
             },
@@ -1826,6 +1842,7 @@ mod tests {
             permissions: vec![],
             default_config: ManifestDefaultConfig::default(),
             parameters: vec![],
+            auth: None,
             checksums: Checksums {
                 source: Some(source_checksum.clone()),
             },

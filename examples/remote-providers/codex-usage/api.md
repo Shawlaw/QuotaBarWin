@@ -15,13 +15,17 @@ English version: [`api.en.md`](api.en.md).
 | 可选请求头 | `ChatGPT-Account-Id: <account id>` |
 | 超时 | 提供方实例的 `timeoutSeconds`（默认 30 秒） |
 
-Token 和 account id 来源按优先级读取：
+## 登录与凭据
 
-1. `CODEX_ACCESS_TOKEN` / `CODEX_ACCOUNT_ID`
-2. `CODEX_AUTH_FILE` 指向的 JSON 文件
-3. `~/.codex/auth.json`
+在 Codex Usage 的配置页，「凭据来源」是三选一：**使用 ChatGPT 登录**、**本机 Codex 凭据**（读取 `~/.codex/auth.json`）和**手动填写**。选中哪个就展开哪个的内容，保存后运行时只使用这个来源。没有做过选择时（升级上来的旧配置），按自动顺序依次尝试：ChatGPT 登录、手动凭据、本机凭据。进入页面时如果检测到 `~/.codex/auth.json`，「本机 Codex 凭据」会默认选中并提示「已检测到并使用」；要换成独立登录，改选「使用 ChatGPT 登录」即可。
 
-本地 Codex auth 文件当前读取 `tokens.access_token` 和 `tokens.account_id`。脚本通过受限 `qb.fs.readText()` 读取 manifest 允许的 auth 文件，并通过 `qb.http.request()` 请求 API；代理由宿主处理，提供方环境中的 `QBWIN_PROXY_URL` 优先，项目全局代理为兜底。安装源代理只用于下载 registry、manifest 和脚本。支持 `socks5:`、`socks5h:`、`http:` 和 `https:` 代理。
+选择「使用 ChatGPT 登录」后点击登录按钮，用浏览器打开 OpenAI 的设备授权页并输入应用显示的代码。若网页要求启用设备码授权，请在 ChatGPT 的安全设置里开启。授权完成后，点击「保存并测试」读取该账号的额度。使用自定义聚合网关时，也可以单独授权要监控的 ChatGPT 账号。
+
+设备授权和续期由应用宿主按本清单 `auth` 块里声明的步骤发往 `auth.openai.com`。会话按提供方实例用 Windows DPAPI 加密保存。宿主在 access token 临近到期或用量接口拒绝旧 token 时续期，并先保存轮换后的凭据再读取额度。授权过期或撤销后，可以从配置页重新登录。脚本通过 `auth:session` 权限调用 `qb.auth.request()` 读取用量数据：宿主附加上会话的请求头，access token 不进入脚本，宿主代码里也没有本提供方的专属逻辑。`auth` 块里的端点、client id、字段映射和配置页文案都在本清单中维护。
+
+来源由参数 `CODEX_CREDENTIAL_SOURCE` 保存，取值 `chatgpt`、`local` 或 `manual`。手动凭据指 `CODEX_ACCESS_TOKEN`（可搭配 `CODEX_ACCOUNT_ID`）或 `CODEX_AUTH_FILE` 指向的 auth 文件。本机凭据和手动凭据都读取 auth 文件里的 `tokens.access_token` 和 `tokens.account_id`，续期仍由原凭据来源负责；本机凭据只有 Codex 桌面端或 CLI 运行时才会续期，过期后页面会提示改用 ChatGPT 登录。
+
+运行期代理同时用于设备授权、续期和读取额度。提供方的 `QBWIN_PROXY_URL` 优先，项目全局代理兜底。安装源代理只用于下载 registry、manifest 和脚本。支持 `socks5:`、`socks5h:`、`http:` 和 `https:`。
 
 ## 响应形状
 
@@ -75,7 +79,7 @@ Codex usage API 当前主要返回百分比，不返回绝对计数，所以脚�
 
 ## 错误与状态
 
-- 没有 access token 时脚本退出并提示设置 `CODEX_ACCESS_TOKEN` 或登录 Codex 生成本地 auth 文件。
+- 所选来源没有可用凭据时（例如选了 ChatGPT 登录但尚未登录，或选了本机凭据但 `~/.codex/auth.json` 不存在），提供方指出缺的是什么，不会退回到其他来源，并提示改选。
 - HTTP 状态码不是 `200` 时抛出 `Codex usage API returned <status>`。
 - 响应无法解析为 JSON 时抛出解析错误。
 - 至少解析出一个有有效使用百分比的窗口时输出 `status: "ok"`。没有可用窗口时返回 `status: "error"`，应用继续显示已有的历史额度。

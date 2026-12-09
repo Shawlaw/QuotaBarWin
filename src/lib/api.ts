@@ -20,6 +20,7 @@ import type {
   RemoteProviderCatalogResult,
   RemoteProviderConfig,
   RemoteProviderManifest,
+  ProviderSignInAttempt,
   ProviderSetupDescriptor,
   ProviderSetupTestResult,
   RegistryMigrationResult,
@@ -731,6 +732,22 @@ export async function getProviderSetup(
   }
 
   return invoke<ProviderSetupDescriptor>("get_provider_setup", { providerId });
+}
+
+export async function startProviderSignIn(providerId: string): Promise<ProviderSignInAttempt> {
+  return invoke<ProviderSignInAttempt>("start_provider_sign_in", { providerId });
+}
+
+export async function pollProviderSignIn(providerId: string, attemptId: string): Promise<boolean> {
+  return invoke<boolean>("poll_provider_sign_in", { providerId, attemptId });
+}
+
+export async function cancelProviderSignIn(providerId: string, attemptId: string): Promise<void> {
+  return invoke<void>("cancel_provider_sign_in", { providerId, attemptId });
+}
+
+export async function disconnectProviderSignIn(providerId: string): Promise<void> {
+  return invoke<void>("disconnect_provider_sign_in", { providerId });
 }
 
 export async function adoptParameterAsManagedSecret(

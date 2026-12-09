@@ -15,7 +15,7 @@ use chrono::Utc;
 use serde::Deserialize;
 
 use crate::{
-    builtin_js::{run_builtin_js_provider, BuiltinJsRun},
+    builtin_js::{run_builtin_js_provider_with_config, BuiltinJsRun},
     config::resolve_secret_value,
     logger::{LogLevel, LogSink},
     proxy::{select_proxy_url, ProxyConfig},
@@ -113,12 +113,16 @@ pub fn run_remote_provider(
     version: Option<&str>,
     global_proxy: Option<&ProxyConfig>,
     timeout_seconds: u64,
-    config_dir: &Path,
+    config_path: &Path,
     env_vars: &HashMap<String, String>,
     window_label_overrides: &HashMap<String, String>,
     visible_window_ids: &[String],
     log: Option<&LogSink>,
 ) -> Vec<ProviderSnapshot> {
+    let config_dir = config_path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     log_provider(
         log,
         LogLevel::Info,
@@ -257,8 +261,7 @@ pub fn run_remote_provider(
         }
     };
 
-    let mut env = match resolve_required_env_vars(&manifest.required_env_vars, env_vars, config_dir)
-    {
+    let mut env = match resolve_provider_env(&manifest, env_vars, config_dir) {
         Ok(env) => {
             log_provider(
                 log,
@@ -320,6 +323,7 @@ pub fn run_remote_provider(
             &env,
             &sensitive_values,
             timeout_seconds,
+            config_path,
             window_label_overrides,
             visible_window_ids,
             log,
@@ -357,6 +361,7 @@ fn run_builtin_js_remote_provider(
     env: &HashMap<String, String>,
     sensitive_values: &[String],
     timeout_seconds: u64,
+    config_path: &Path,
     window_label_overrides: &HashMap<String, String>,
     visible_window_ids: &[String],
     log: Option<&LogSink>,
@@ -380,17 +385,20 @@ fn run_builtin_js_remote_provider(
         }
     };
     let proxy_url = env.get("QBWIN_PROXY_URL").map(String::as_str);
-    let result = run_builtin_js_provider(BuiltinJsRun {
-        provider_id: id,
-        provider_name: name,
-        manifest,
-        source: &source,
-        env,
-        sensitive_values,
-        timeout: Duration::from_secs(timeout_seconds.max(1)),
-        proxy_url,
-        log,
-    });
+    let result = run_builtin_js_provider_with_config(
+        BuiltinJsRun {
+            provider_id: id,
+            provider_name: name,
+            manifest,
+            source: &source,
+            env,
+            sensitive_values,
+            timeout: Duration::from_secs(timeout_seconds.max(1)),
+            proxy_url,
+            log,
+        },
+        Some(config_path),
+    );
     let result = match result {
         Ok(result) => result,
         Err(error) => {
@@ -1059,6 +1067,390 @@ pub(crate) fn resolve_required_env_vars(
     Ok(env)
 }
 
+/// Resolves the environment of one Provider run.
+///
+/// While the user selected one of the manifest's `auth.methods`, only the
+/// parameters that method reads are resolved: the other methods' parameters
+/// may be stale placeholders for secrets that no longer exist. With no
+/// selection every parameter is resolved, as before the methods existed.
+fn resolve_provider_env(
+    manifest: &ProviderManifest,
+    env_vars: &HashMap<String, String>,
+    config_dir: &Path,
+) -> Result<HashMap<String, String>, String> {
+    let mut env_vars = env_vars.clone();
+    if let Some(method) = selected_auth_method(manifest, &env_vars) {
+        let reads = |name: &str| method.fields.iter().any(|field| field == name);
+        let any_method_reads = |name: &str| {
+            manifest
+                .auth
+                .iter()
+                .filter_map(|auth| auth.methods.as_ref())
+                .flat_map(|methods| methods.list.iter())
+                .any(|candidate| candidate.fields.iter().any(|field| field == name))
+        };
+        env_vars.retain(|key, _| {
+            let name = key.trim();
+            reads(name) || !any_method_reads(name)
+        });
+    }
+    resolve_required_env_vars(&manifest.required_env_vars, &env_vars, config_dir)
+}
+
+/// The `auth.methods` entry the configured choice names, if any.
+pub(crate) fn selected_auth_method<'a>(
+    manifest: &'a ProviderManifest,
+    env_vars: &HashMap<String, String>,
+) -> Option<&'a crate::provider_auth::MethodSpec> {
+    let methods = manifest.auth.as_ref()?.methods.as_ref()?;
+    let selected = env_vars.get(&methods.field)?.trim();
+    methods
+        .list
+        .iter()
+        .find(|method| method.id == selected)
+}
+
+#[cfg(test)]
+mod auth_method_env_tests {
+    use super::*;
+    use crate::builtin_js::BuiltinJsResult;
+    use crate::remote_provider::{ProviderParameter, RemoteProviderError};
+
+    // A binding that cannot be resolved. A run whose selected method never
+    // reads it must not fail on it.
+    const DANGLING: &str = "${secret:providers/instance/MISSING}";
+
+    fn parameter(name: &str, kind: &str, options: &[&str]) -> ProviderParameter {
+        ProviderParameter {
+            name: name.into(),
+            label: None,
+            kind: Some(kind.into()),
+            required: false,
+            default_value: None,
+            placeholder: None,
+            description: None,
+            options: options.iter().map(|option| option.to_string()).collect(),
+            help_url: None,
+            advanced: false,
+        }
+    }
+
+    /// A vendor-neutral manifest whose Provider can sign in, read a local
+    /// credentials file, or take a manually entered token.
+    fn manifest() -> ProviderManifest {
+        let mut manifest: ProviderManifest = serde_json::from_value(serde_json::json!({
+            "schemaVersion": 2,
+            "id": "acme-usage",
+            "displayName": "Acme Usage",
+            "minAppVersion": "1.1.0",
+            "runtime": "builtin-js",
+            "entry": "provider.js",
+            "output": "provider-snapshot-v1",
+            "requiredEnvVars": [],
+            "checksums": {},
+            "permissions": [
+                "auth:session",
+                "env:ACME_CREDENTIAL_SOURCE",
+                "env:ACME_API_TOKEN",
+                "net:https://auth.example.test",
+                "net:https://api.example.test"
+            ],
+            "auth": {
+                "deviceCode": {
+                    "verificationUrl": "https://auth.example.test/device",
+                    "start": {
+                        "url": "https://auth.example.test/code",
+                        "body": { "client_id": "{clientId}" },
+                        "deviceCodeField": "device_code",
+                        "userCodeField": "user_code"
+                    },
+                    "poll": {
+                        "url": "https://auth.example.test/token",
+                        "body": { "device_code": "{deviceCode}" },
+                        "pendingStatus": [404]
+                    }
+                },
+                "clientId": "test-client",
+                "refresh": {
+                    "url": "https://auth.example.test/token",
+                    "body": { "grant_type": "refresh_token", "refresh_token": "{refreshToken}" }
+                },
+                "request": {
+                    "origins": ["https://api.example.test"],
+                    "headers": [{ "name": "Authorization", "value": "Bearer {accessToken}" }]
+                },
+                "methods": {
+                    "field": "ACME_CREDENTIAL_SOURCE",
+                    "list": [
+                        { "id": "account", "kind": "session", "label": "Sign in" },
+                        {
+                            "id": "local",
+                            "kind": "file",
+                            "label": "Local credentials",
+                            "path": "~/.acme/auth.json",
+                            "accessTokenPointer": "tokens.access_token"
+                        },
+                        {
+                            "id": "manual",
+                            "kind": "fields",
+                            "label": "Enter manually",
+                            "fields": ["ACME_API_TOKEN"],
+                            "requiredFields": ["ACME_API_TOKEN"]
+                        }
+                    ]
+                }
+            }
+        }))
+        .expect("manifest");
+        manifest.parameters = vec![
+            parameter("ACME_CREDENTIAL_SOURCE", "select", &["account", "local", "manual"]),
+            parameter("ACME_API_TOKEN", "secret", &[]),
+        ];
+        manifest
+    }
+
+    fn env(source: Option<&str>) -> HashMap<String, String> {
+        let mut env = HashMap::from([("ACME_API_TOKEN".to_string(), DANGLING.to_string())]);
+        if let Some(source) = source {
+            env.insert("ACME_CREDENTIAL_SOURCE".to_string(), source.to_string());
+        }
+        env
+    }
+
+    #[test]
+    fn a_declared_auth_block_passes_manifest_validation() {
+        // Covers the bundled rule check as well: the select parameter carries
+        // every method id and the auth origins are declared as permissions.
+        crate::remote_provider::validate_remote_manifest(&manifest()).expect("valid manifest");
+        assert!(crate::provider_auth::validate_auth_spec(&manifest()).is_ok());
+    }
+
+    #[test]
+    fn a_selected_method_limits_which_parameters_are_resolved() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let manifest = manifest();
+        for source in ["account", "local"] {
+            let resolved =
+                resolve_provider_env(&manifest, &env(Some(source)), temp.path())
+                    .expect("the unused binding is not resolved");
+            assert!(!resolved.contains_key("ACME_API_TOKEN"), "{source}");
+            assert_eq!(
+                resolved.get("ACME_CREDENTIAL_SOURCE").map(String::as_str),
+                Some(source)
+            );
+        }
+        let resolved = resolve_provider_env(&manifest, &env(Some("manual")), temp.path())
+            .expect_err("a method that reads the binding must report it");
+        assert!(resolved.contains("ACME_API_TOKEN"), "{resolved}");
+    }
+
+    #[test]
+    fn without_a_selection_every_parameter_is_resolved() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let manifest = manifest();
+        for source in [None, Some(""), Some("not-a-method")] {
+            let error = resolve_provider_env(&manifest, &env(source), temp.path())
+                .expect_err("nothing is selected, so the binding is resolved");
+            assert!(error.contains("ACME_API_TOKEN"), "{source:?}: {error}");
+        }
+        assert!(selected_auth_method(&manifest, &env(Some("local"))).is_some());
+        assert!(selected_auth_method(&manifest, &env(Some("other"))).is_none());
+    }
+
+    #[test]
+    fn a_manifest_without_an_auth_block_is_untouched() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let mut manifest = manifest();
+        manifest.auth = None;
+        manifest.permissions.retain(|permission| permission != "auth:session");
+        let plain = HashMap::from([("ACME_API_TOKEN".to_string(), "literal".to_string())]);
+        let resolved = resolve_provider_env(&manifest, &plain, temp.path()).expect("resolved");
+        assert_eq!(
+            resolved.get("ACME_API_TOKEN").map(String::as_str),
+            Some("literal")
+        );
+    }
+
+    #[test]
+    fn the_official_example_declares_its_methods_consistently() {
+        let manifest = official_manifest("codex-usage");
+        crate::remote_provider::validate_remote_manifest(&manifest)
+            .map_err(|error: RemoteProviderError| error.to_string())
+            .expect("the official manifest is valid");
+        let methods = manifest.auth.as_ref().and_then(|auth| auth.methods.as_ref());
+        let methods = methods.expect("the official manifest declares methods");
+        let field = manifest
+            .parameters
+            .iter()
+            .find(|parameter| parameter.name == methods.field)
+            .expect("the choice is a declared parameter");
+        assert_eq!(field.kind.as_deref(), Some("select"));
+        for method in &methods.list {
+            assert!(field.options.contains(&method.id), "{}", method.id);
+            for name in &method.fields {
+                assert!(
+                    manifest.parameters.iter().any(|parameter| parameter.name == *name),
+                    "{name} must stay in the manifest"
+                );
+            }
+        }
+    }
+
+    fn official_manifest(provider_id: &str) -> ProviderManifest {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("repo root")
+            .join("examples")
+            .join("remote-providers")
+            .join(provider_id);
+        load_cached_manifest(&dir).expect("manifest")
+    }
+
+    // Runs an official script on the real builtin-js host. Only the default
+    // local path answers, with a stub, so the test never reads the user's own
+    // credentials file and any other path counts as missing. The usage
+    // endpoint and the session both answer from stubs as well.
+    fn run_official_script(
+        env: &[(&str, &str)],
+        local_file: &str,
+        signed_in: bool,
+    ) -> Result<BuiltinJsResult, String> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("repo root")
+            .join("examples")
+            .join("remote-providers")
+            .join("codex-usage");
+        let manifest = load_cached_manifest(&dir).expect("manifest");
+        let mut source =
+            std::fs::read_to_string(dir.join(&manifest.entry)).expect("provider source");
+        let body = serde_json::json!({
+            "rate_limit": { "primary_window": { "used_percent": 10, "limit_window_seconds": 18000 } }
+        })
+        .to_string();
+        source.push_str(&format!(
+            r#"
+            const providerMain = main;
+            main = (qb) => {{
+              const used = [];
+              const result = providerMain({{
+                ...qb,
+                fs: {{ readText: (path) => {{ if (path !== "~/.codex/auth.json") throw new Error("missing file"); return {local_file:?}; }} }},
+                http: {{ request: (url, options) => {{
+                  used.push(options.headers.Authorization);
+                  return {{ ok: true, status: 200, body: {body:?} }};
+                }} }},
+                auth: {{ signedIn: () => {signed_in}, request: (url) => {{
+                  used.push("session " + url);
+                  return {{ ok: true, status: 200, body: {body:?} }};
+                }} }},
+              }});
+              result.metadata.usedAuthorization = used[0];
+              return result;
+            }};
+            "#
+        ));
+        run_builtin_js_provider_with_config(
+            BuiltinJsRun {
+                provider_id: "codex-usage",
+                provider_name: "Codex test",
+                manifest: &manifest,
+                source: &source,
+                env: &env
+                    .iter()
+                    .map(|(name, value)| (name.to_string(), value.to_string()))
+                    .collect(),
+                sensitive_values: &[],
+                timeout: Duration::from_secs(5),
+                proxy_url: None,
+                log: None,
+            },
+            None,
+        )
+    }
+
+    const READABLE_AUTH_FILE: &str =
+        r#"{"tokens":{"access_token":"file-token","account_id":"file-account"}}"#;
+
+    fn used_authorization(result: &BuiltinJsResult) -> String {
+        let value: serde_json::Value = serde_json::from_str(&result.json).expect("JSON result");
+        value["metadata"]["usedAuthorization"]
+            .as_str()
+            .expect("the usage request is recorded")
+            .to_string()
+    }
+
+    #[test]
+    fn automatic_and_local_choices_read_the_local_credentials_file() {
+        for env in [&[][..], &[("CODEX_CREDENTIAL_SOURCE", "local")][..]] {
+            let result = run_official_script(env, READABLE_AUTH_FILE, false)
+                .expect("usage is read");
+            assert_eq!(used_authorization(&result), "Bearer file-token", "{env:?}");
+        }
+    }
+
+    #[test]
+    fn the_manual_choice_prefers_the_entered_token_and_reports_when_nothing_was_entered() {
+        let entered = [
+            ("CODEX_CREDENTIAL_SOURCE", "manual"),
+            ("CODEX_ACCESS_TOKEN", "manual-token"),
+        ];
+        let result = run_official_script(&entered, READABLE_AUTH_FILE, false)
+            .expect("usage is read");
+        assert_eq!(used_authorization(&result), "Bearer manual-token");
+
+        let empty = [("CODEX_CREDENTIAL_SOURCE", "manual")];
+        let error = run_official_script(&empty, READABLE_AUTH_FILE, false)
+            .expect_err("nothing was entered");
+        assert!(error.contains("No manually entered credentials"), "{error}");
+
+        let unreadable_file = [
+            ("CODEX_CREDENTIAL_SOURCE", "manual"),
+            ("CODEX_AUTH_FILE", "D:/missing/auth.json"),
+        ];
+        let error = run_official_script(&unreadable_file, READABLE_AUTH_FILE, false)
+            .expect_err("the configured file has no access token");
+        assert!(error.contains("has no access token"), "{error}");
+    }
+
+    #[test]
+    fn the_local_choice_reports_missing_credentials_instead_of_falling_back() {
+        let local = [("CODEX_CREDENTIAL_SOURCE", "local")];
+        let error = run_official_script(&local, "not json", false).expect_err("no local file");
+        assert!(error.contains("Local Codex credentials were not found"), "{error}");
+    }
+
+    #[test]
+    fn the_sign_in_choice_reads_through_the_host_session_or_says_sign_in_is_needed() {
+        let chosen = [("CODEX_CREDENTIAL_SOURCE", "chatgpt")];
+        let result = run_official_script(&chosen, READABLE_AUTH_FILE, true)
+            .expect("usage is read");
+        assert_eq!(
+            used_authorization(&result),
+            "session https://chatgpt.com/backend-api/wham/usage"
+        );
+
+        // No session: the script says so instead of falling back to the
+        // readable local file or an entered token.
+        let chosen = [
+            ("CODEX_CREDENTIAL_SOURCE", "chatgpt"),
+            ("CODEX_ACCESS_TOKEN", "ignored-token"),
+        ];
+        let error = run_official_script(&chosen, READABLE_AUTH_FILE, false)
+            .expect_err("the sign-in choice does not fall back");
+        assert!(error.contains("ChatGPT sign-in is required"), "{error}");
+    }
+
+    #[test]
+    fn the_automatic_order_prefers_a_stored_session() {
+        let result = run_official_script(&[], READABLE_AUTH_FILE, true).expect("usage is read");
+        assert_eq!(
+            used_authorization(&result),
+            "session https://chatgpt.com/backend-api/wham/usage"
+        );
+    }
+}
+
 /// Resolves the exact environment a provider run injects: required env
 /// fallbacks, proxy resolution and trimming. Used by the execution fingerprint
 /// so a test result is tied to what the runner would actually see.
@@ -1068,7 +1460,7 @@ pub(crate) fn resolve_execution_env(
     config_dir: &Path,
     global_proxy: Option<&ProxyConfig>,
 ) -> Result<BTreeMap<String, String>, String> {
-    let mut env = resolve_required_env_vars(&manifest.required_env_vars, env_vars, config_dir)?;
+    let mut env = resolve_provider_env(manifest, env_vars, config_dir)?;
     let configured_proxy = env
         .get("QBWIN_PROXY_URL")
         .map(String::as_str)
@@ -1598,7 +1990,10 @@ fn diagnostics_from_result(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proxy::{ProxyConfig, ProxyKind};
+    use crate::{
+        builtin_js::run_builtin_js_provider,
+        proxy::{ProxyConfig, ProxyKind},
+    };
 
     fn run_official_provider_source(provider_id: &str, raw: serde_json::Value) -> ProviderSnapshot {
         let provider_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2196,7 +2591,7 @@ main = (qb) => providerMain({{
             None,
             None,
             crate::config::DEFAULT_REMOTE_PROVIDER_TIMEOUT_SECONDS,
-            temp.path(),
+            &temp.path().join("config.quotaBarWin.json"),
             &env_vars,
             &HashMap::new(),
             &[],
@@ -2255,7 +2650,7 @@ main = (qb) => providerMain({{
             None,
             None,
             crate::config::DEFAULT_REMOTE_PROVIDER_TIMEOUT_SECONDS,
-            temp.path(),
+            &temp.path().join("config.quotaBarWin.json"),
             &env_vars,
             &HashMap::new(),
             &[],
@@ -2344,7 +2739,7 @@ main = (qb) => providerMain({{
             None,
             None,
             5,
-            temp.path(),
+            &temp.path().join("config.quotaBarWin.json"),
             &HashMap::new(),
             &HashMap::new(),
             &[],
@@ -2436,7 +2831,7 @@ main = (qb) => providerMain({{
             None,
             None,
             42,
-            temp.path(),
+            &temp.path().join("config.quotaBarWin.json"),
             &HashMap::new(),
             &HashMap::new(),
             &[],
@@ -2491,7 +2886,7 @@ main = (qb) => providerMain({{
             None,
             None,
             crate::config::DEFAULT_REMOTE_PROVIDER_TIMEOUT_SECONDS,
-            temp.path(),
+            &temp.path().join("config.quotaBarWin.json"),
             &env_vars,
             &HashMap::new(),
             &[],
@@ -2541,7 +2936,7 @@ main = (qb) => providerMain({{
                 url: "socks5h://localhost:10818".to_string(),
             }),
             crate::config::DEFAULT_REMOTE_PROVIDER_TIMEOUT_SECONDS,
-            temp.path(),
+            &temp.path().join("config.quotaBarWin.json"),
             &HashMap::new(),
             &HashMap::new(),
             &[],
@@ -2595,7 +2990,7 @@ main = (qb) => providerMain({{
             None,
             Some(&global_proxy),
             crate::config::DEFAULT_REMOTE_PROVIDER_TIMEOUT_SECONDS,
-            temp.path(),
+            &temp.path().join("config.quotaBarWin.json"),
             &env_vars,
             &HashMap::new(),
             &[],
@@ -2662,7 +3057,7 @@ main = (qb) => providerMain({{
                 Some("1.0.0"),
                 None,
                 timeout,
-                temp.path(),
+                &temp.path().join("config.quotaBarWin.json"),
                 env,
                 &HashMap::new(),
                 &[],

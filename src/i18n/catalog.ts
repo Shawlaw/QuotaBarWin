@@ -125,8 +125,6 @@ export type I18nCatalog = {
     setEnvVar: (name: string) => string;
     name: string;
     authToken: string;
-    authTokenPlaceholder: string;
-    accountId: string;
     optional: string;
     proxyUrl: string;
     providerProxyPlaceholder: string;
@@ -540,6 +538,45 @@ export type I18nCatalog = {
     installedProvidersBody: string;
     configureProviders: string;
     openGuide: string;
+    /** The auth methods a manifest declares, offered as one choice. */
+    auth: {
+      title: string;
+      needsReauth: string;
+      connected: string;
+      connectedUnused: string;
+      fileDetectedInUse: (path: string) => string;
+      fileDetected: (path: string) => string;
+      fileMissing: (path: string) => string;
+      needSignIn: string;
+      needFields: (labels: readonly string[]) => string;
+    };
+    /** Device-code sign-in of a session method. */
+    signIn: {
+      connect: string;
+      signInAgain: string;
+      disconnect: string;
+      cancel: string;
+      starting: string;
+      canceling: string;
+      updating: string;
+      deviceCode: string;
+      openVerificationPage: string;
+      waiting: string;
+      polling: (seconds: number) => string;
+      checking: string;
+      copyDeviceCode: string;
+      copied: string;
+      cancelConfirmTitle: string;
+      cancelConfirm: string;
+      disconnectConfirmTitle: string;
+      disconnectConfirm: string;
+      signInFailed: string;
+      cancelFailed: string;
+      disconnectFailed: string;
+      refreshFailed: string;
+      browserFailed: string;
+      copyFailed: string;
+    };
   };
   format: {
     unknown: string;
@@ -682,9 +719,6 @@ export const en: I18nCatalog = {
     setEnvVar: (name) => `Set ${name}`,
     name: "Name",
     authToken: "Auth token",
-    authTokenPlaceholder:
-      "Paste a token, ${secret:CODEX_ACCESS_TOKEN}, ${env:CODEX_ACCESS_TOKEN}, or ${file:C:\\Secrets\\codex-token.txt}",
-    accountId: "ChatGPT account id",
     optional: "Optional",
     proxyUrl: "Proxy URL",
     providerProxyPlaceholder: "Optional, e.g. http://127.0.0.1:7890 or socks5h://127.0.0.1:7890",
@@ -1110,6 +1144,43 @@ export const en: I18nCatalog = {
     existingCredentialHint: "Leave the field empty to keep the current credential. Enter a new value only when you want to replace it.",
     enterSecret: "Enter API key",
     replaceSecret: "Enter a new credential to replace the current one",
+    auth: {
+      title: "Credential source",
+      needsReauth: "Sign-in required",
+      connected: "Connected",
+      connectedUnused: "Connected, not in use",
+      fileDetectedInUse: (path) => `Detected and in use: ${path}`,
+      fileDetected: (path) => `Detected: ${path}`,
+      fileMissing: (path) => `Not found: ${path}`,
+      needSignIn: "Sign in first, or choose another credential source.",
+      needFields: (labels) => `Enter at least one of: ${labels.join(", ")}, or choose another credential source.`,
+    },
+    signIn: {
+      connect: "Sign in",
+      signInAgain: "Sign in again",
+      disconnect: "Disconnect",
+      cancel: "Cancel sign-in",
+      starting: "Requesting a device code…",
+      canceling: "Canceling sign-in…",
+      updating: "Updating the connection…",
+      deviceCode: "Device code",
+      openVerificationPage: "Open verification page",
+      waiting: "Enter the device code in your browser to finish signing in.",
+      polling: (seconds) => `Waiting for you to finish in the browser. Checked automatically every ${seconds} s.`,
+      checking: "Checking whether you have signed in…",
+      copyDeviceCode: "Copy device code",
+      copied: "Copied",
+      cancelConfirmTitle: "Cancel this sign-in?",
+      cancelConfirm: "The device code stops working. If you already finished in the browser, that sign-in will not be saved.",
+      disconnectConfirmTitle: "Disconnect this account?",
+      disconnectConfirm: "The saved sign-in is removed. You have to sign in again to keep using this account for credentials.",
+      signInFailed: "Sign-in failed. Start a new sign-in and try again.",
+      cancelFailed: "Could not cancel the sign-in on the server.",
+      disconnectFailed: "Could not disconnect the sign-in. Try again.",
+      refreshFailed: "Could not reload the sign-in status. Reopen this setup page to check it.",
+      browserFailed: "Could not open the sign-in page in your browser. Try the link again.",
+      copyFailed: "Could not copy the device code. Select it and copy it by hand.",
+    },
     advancedSettings: "Advanced settings",
     saveAndTest: "Save and test",
     autoDetectAndFinish: "Auto-detect and finish",
@@ -1328,9 +1399,6 @@ export const zhCN: I18nCatalog = {
     setEnvVar: (name) => `设置 ${name}`,
     name: "名称",
     authToken: "认证令牌",
-    authTokenPlaceholder:
-      "粘贴令牌、${secret:CODEX_ACCESS_TOKEN}、${env:CODEX_ACCESS_TOKEN} 或 ${file:C:\\Secrets\\codex-token.txt}",
-    accountId: "ChatGPT 账号 ID",
     optional: "可选",
     proxyUrl: "代理 URL",
     providerProxyPlaceholder: "可选，例如 http://127.0.0.1:7890 或 socks5h://127.0.0.1:7890",
@@ -1745,6 +1813,43 @@ export const zhCN: I18nCatalog = {
     existingCredentialHint: "不更换时请留空；只有要替换当前凭据时，才在下面输入新值。",
     enterSecret: "输入 API Key",
     replaceSecret: "输入新凭据以替换当前值（留空保持不变）",
+    auth: {
+      title: "凭据来源",
+      needsReauth: "需要重新登录",
+      connected: "已连接",
+      connectedUnused: "已连接，当前未使用",
+      fileDetectedInUse: (path) => `已检测到并使用：${path}`,
+      fileDetected: (path) => `已检测到：${path}`,
+      fileMissing: (path) => `未检测到：${path}`,
+      needSignIn: "请先完成登录，或改选其他凭据来源。",
+      needFields: (labels) => `请至少填写一项：${labels.join("、")}，或改选其他凭据来源。`,
+    },
+    signIn: {
+      connect: "登录",
+      signInAgain: "重新登录",
+      disconnect: "断开连接",
+      cancel: "取消登录",
+      starting: "正在获取设备代码…",
+      canceling: "正在取消登录…",
+      updating: "正在更新连接状态…",
+      deviceCode: "设备代码",
+      openVerificationPage: "打开验证页面",
+      waiting: "请在浏览器中输入设备代码以完成登录。",
+      polling: (seconds) => `正在等待浏览器中完成授权，每 ${seconds} 秒自动检查一次。`,
+      checking: "正在检查是否已完成授权…",
+      copyDeviceCode: "复制设备代码",
+      copied: "已复制",
+      cancelConfirmTitle: "取消这次登录？",
+      cancelConfirm: "设备代码将失效。如果已经在浏览器里完成授权，这次登录不会被保存。",
+      disconnectConfirmTitle: "断开连接？",
+      disconnectConfirm: "将删除已保存的登录。要继续用这个账号读取额度，需要重新登录。",
+      signInFailed: "登录失败，请重新发起登录。",
+      cancelFailed: "无法在服务器上取消登录。",
+      disconnectFailed: "无法断开连接，请重试。",
+      refreshFailed: "无法重新读取登录状态，请重新打开此配置页面查看。",
+      browserFailed: "无法在浏览器中打开登录页面，请再次点击链接。",
+      copyFailed: "无法复制设备代码，请手动选中后复制。",
+    },
     advancedSettings: "高级设置",
     saveAndTest: "保存并测试",
     autoDetectAndFinish: "自动检测并完成",

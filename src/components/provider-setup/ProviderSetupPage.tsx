@@ -17,6 +17,12 @@ import type {
   ProviderSetupTestResult,
 } from "../../types";
 import { useI18n } from "../../i18n";
+import {
+  derivedAuthMethodId,
+  ProviderAuthSection,
+  sessionStateOf,
+  type SessionState,
+} from "./ProviderAuthSection";
 
 type SetupMutation = <T>(
   operation: () => Promise<{ config: AppConfig; result: T; warnings?: string[] }>
@@ -78,7 +84,9 @@ export function ProviderSetupPage({
   const [secretUpdates, setSecretUpdates] = useState<SecretUpdates>({});
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [messageTone, setMessageTone] = useState<"info" | "error">("info");
   const [result, setResult] = useState<ProviderSetupTestResult | null>(null);
+  const [sessionStates, setSessionStates] = useState<Record<string, SessionState>>({});
   const [isBusy, setIsBusy] = useState(false);
   const [adoptingField, setAdoptingField] = useState<string | null>(null);
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string>>({});
@@ -88,36 +96,95 @@ export function ProviderSetupPage({
   useEffect(() => {
     setRevealedSecrets({});
   }, [descriptor]);
+  // The descriptor reports the stored sign-ins. Local copies let the method
+  // choice react to a sign-in or a disconnect without reloading the page.
+  useEffect(() => {
+    setSessionStates({});
+  }, [descriptor]);
+
+  // A Provider whose manifest declares an auth block shows its
+  // credential methods as one choice. The method field and the fields
+  // each method owns are rendered by that block instead of the generic groups.
+  const fieldsByName = useMemo(
+    () => new Map(descriptor?.fields.map((field) => [field.name, field])),
+    [descriptor],
+  );
+  // The choice is only offered while the manifest declares its method field and
+  // at least one method; until then every field stays in the generic groups.
+  const declaredAuth = descriptor?.providerId === providerId ? descriptor.auth : undefined;
+  const auth = declaredAuth && declaredAuth.methods.length > 0 && fieldsByName.has(declaredAuth.methodField)
+    ? declaredAuth
+    : undefined;
+  const authFieldNames = useMemo(
+    () => new Set(auth ? [auth.methodField, ...auth.methods.flatMap((method) => method.fields)] : []),
+    [auth],
+  );
+  const genericFields = useMemo(
+    () => descriptor?.fields.filter((field) => !authFieldNames.has(field.name)) ?? [],
+    [descriptor, authFieldNames],
+  );
+  // Required/non-advanced fields stay on the page; only fields the manifest
+  // marks advanced (or optional) hide behind the disclosure.
+  const visibleFields = useMemo(
+    () => genericFields.filter((field) => field.kind !== "secret" && !isAdvanced(field)),
+    [genericFields],
+  );
+  const advancedFields = useMemo(
+    () => genericFields.filter((field) => field.kind !== "secret" && isAdvanced(field)),
+    [genericFields],
+  );
+  const requiredCredentialFields = useMemo(
+    () => genericFields.filter((field) => field.kind === "secret" && field.required),
+    [genericFields],
+  );
+  const optionalCredentialFields = useMemo(
+    () => genericFields.filter((field) => field.kind === "secret" && !field.required),
+    [genericFields],
+  );
+  const hasAdvancedFields = advancedFields.length > 0;
+
+  const authFields = useMemo(
+    () => new Map(auth?.methods.map((method) => [
+      method.id,
+      method.fields.flatMap((name) => fieldsByName.get(name) ?? []),
+    ]) ?? []),
+    [auth, fieldsByName],
+  );
+  // The method shown as selected: the explicit choice while one is saved or
+  // drafted, otherwise the one the fallback order currently settles on. A
+  // derived choice is not written into the form until the user picks it.
+  const authDraft = auth ? (values[auth.methodField] ?? "") : "";
+  const selectedMethod: string | null = !auth
+    ? null
+    : auth.methods.some((method) => method.id === authDraft)
+      ? authDraft
+      : derivedAuthMethodId(auth, sessionStates);
   const [leaveTarget, setLeaveTarget] = useState<"back" | "close" | null>(null);
   // A close request is an event. The setup page can mount after a previous
   // settings navigation, so it must not treat that historic value as a new
   // request to leave the configuration flow.
   const handledCloseRequestRef = useRef(closeRequest);
 
-  // Required/non-advanced fields stay on the page; only fields the manifest
-  // marks advanced (or optional) hide behind the disclosure.
-  const visibleFields = useMemo(
-    () => descriptor?.fields.filter((field) => field.kind !== "secret" && !isAdvanced(field)) ?? [],
-    [descriptor],
-  );
-  const advancedFields = useMemo(
-    () => descriptor?.fields.filter((field) => field.kind !== "secret" && isAdvanced(field)) ?? [],
-    [descriptor],
-  );
-  const requiredCredentialFields = useMemo(
-    () =>
-      descriptor?.fields.filter((field) => field.kind === "secret" && field.required) ?? [],
-    [descriptor],
-  );
-  const optionalCredentialFields = useMemo(
-    () =>
-      descriptor?.fields.filter((field) => field.kind === "secret" && !field.required) ?? [],
-    [descriptor],
-  );
-  const hasAdvancedFields = useMemo(
-    () => descriptor?.fields.some((field) => field.kind !== "secret" && isAdvanced(field)) ?? false,
-    [descriptor],
-  );
+  function showInfo(text: string) {
+    setMessage(text);
+    setMessageTone("info");
+  }
+
+  function showError(text: string) {
+    setMessage(text);
+    setMessageTone("error");
+  }
+
+  /** Whether a field is filled in, as saved or as drafted on this page. An
+   *  explicit clear of a secret counts as not filled. */
+  function fieldFilled(field: ProviderSetupField): boolean {
+    if (field.kind === "secret") {
+      const update = secretUpdates[field.name];
+      return update === undefined ? field.configured : update !== null && update.trim().length > 0;
+    }
+    return (values[field.name] ?? "").trim().length > 0;
+  }
+
   const hasUnsavedChanges = useMemo(() => {
     if (!descriptor) {
       return false;
@@ -138,7 +205,7 @@ export function ProviderSetupPage({
 
   useEffect(() => {
     void loadSetup().catch((error) => {
-      setMessage(error instanceof Error ? error.message : t.providerSetup.saveFailed);
+      showError(error instanceof Error ? error.message : t.providerSetup.saveFailed);
     });
     // The setup page is keyed by providerId, so a provider change intentionally resets all sensitive draft state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -183,6 +250,19 @@ export function ProviderSetupPage({
         return t.providerSetup.invalidNumber(label);
       }
     }
+    // Only an explicit choice is enforced here. An untouched page keeps the
+    // fallback order and is judged by the test itself.
+    const chosen = auth?.methods.find((method) => method.id === authDraft);
+    if (chosen?.kind === "session" && !sessionStateOf(chosen, sessionStates).connected) {
+      return t.providerSetup.auth.needSignIn;
+    }
+    if (chosen?.kind === "fields") {
+      const required = chosen.requiredFields.flatMap((name) => fieldsByName.get(name) ?? []);
+      // A method that names no required field is left to the Provider's own test.
+      if (required.length > 0 && !required.some(fieldFilled)) {
+        return t.providerSetup.auth.needFields(required.map(fieldLabel));
+      }
+    }
     return null;
   }
 
@@ -218,12 +298,12 @@ export function ProviderSetupPage({
 
   async function save(runTest: boolean): Promise<boolean> {
     if (blocked) {
-      setMessage(t.settings.reloadRequired);
+      showError(t.settings.reloadRequired);
       return false;
     }
     const validationError = validate();
     if (validationError || !descriptor) {
-      setMessage(validationError);
+      showError(validationError ?? t.providerSetup.saveFailed);
       return false;
     }
     setIsBusy(true);
@@ -252,7 +332,7 @@ export function ProviderSetupPage({
         if (saved.status === "recovered") {
           await loadSetup();
         }
-        setMessage(mutationOutcomeMessage(saved) || t.providerSetup.saveFailed);
+        showError(mutationOutcomeMessage(saved) || t.providerSetup.saveFailed);
         return false;
       }
 
@@ -276,7 +356,7 @@ export function ProviderSetupPage({
         if (tested.status === "recovered") {
           await loadSetup();
         }
-        setMessage(mutationOutcomeMessage(tested) || t.providerSetup.saveFailed);
+        showError(mutationOutcomeMessage(tested) || t.providerSetup.saveFailed);
         return false;
       }
       setResult(tested.result);
@@ -289,7 +369,7 @@ export function ProviderSetupPage({
       );
       return true;
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : t.providerSetup.saveFailed);
+      showError(error instanceof Error ? error.message : t.providerSetup.saveFailed);
       return false;
     } finally {
       setIsBusy(false);
@@ -357,7 +437,7 @@ export function ProviderSetupPage({
       const outcome = await revealManagedSecret(providerId, field.name);
       setRevealedSecrets((current) => ({ ...current, [field.name]: outcome.value }));
     } catch (error) {
-      setMessage(t.providerSetup.revealFailed(mutationMessage(error, "")));
+      showError(t.providerSetup.revealFailed(mutationMessage(error, "")));
     } finally {
       setIsBusy(false);
     }
@@ -371,9 +451,9 @@ export function ProviderSetupPage({
     setMessage(null);
     try {
       await copyManagedSecret(providerId, field.name);
-      setMessage(t.providerSetup.copied);
+      showInfo(t.providerSetup.copied);
     } catch (error) {
-      setMessage(t.providerSetup.copyFailed(mutationMessage(error, "")));
+      showError(t.providerSetup.copyFailed(mutationMessage(error, "")));
     } finally {
       setIsBusy(false);
     }
@@ -398,7 +478,7 @@ export function ProviderSetupPage({
         if (outcome.status === "recovered") {
           await loadSetup();
         }
-        setMessage(mutationOutcomeMessage(outcome) || t.providerSetup.adoptFailed(""));
+        showError(mutationOutcomeMessage(outcome) || t.providerSetup.adoptFailed(""));
         return;
       }
       // With the App wrapper the config commit already happened, so the next
@@ -408,9 +488,13 @@ export function ProviderSetupPage({
         await onConfigChanged();
       }
       setDescriptor(outcome.result.descriptor);
-      setMessage(outcome.result.adopted ? t.providerSetup.adopted : null);
+      if (outcome.result.adopted) {
+        showInfo(t.providerSetup.adopted);
+      } else {
+        setMessage(null);
+      }
     } catch (error) {
-      setMessage(t.providerSetup.adoptFailed(mutationMessage(error, "")));
+      showError(t.providerSetup.adoptFailed(mutationMessage(error, "")));
     } finally {
       setAdoptingField(null);
       setIsBusy(false);
@@ -569,6 +653,24 @@ export function ProviderSetupPage({
 
   const primaryLabel = t.providerSetup.saveAndTest;
 
+  // One status block, in the same column as the form, for everything the page
+  // has to say: the outcome of the last test, or a message from an action.
+  const statusPanel = result?.success
+    ? {
+        tone: "success" as const,
+        title: t.providerSetup.providerPreview(result.provider?.windows.length ?? 0),
+        detail: message ?? null,
+      }
+    : result
+      ? {
+          tone: "error" as const,
+          title: message ?? t.providerSetup.testFailedKeepSaved,
+          detail: result.errorCategory ? t.providerSetup.errorCategory(result.errorCategory) : null,
+        }
+      : message
+        ? { tone: messageTone, title: message, detail: null }
+        : null;
+
   return (
     <section className="provider-subpage provider-setup" data-testid="provider-setup-page">
       <div className="settings-section-title provider-subpage__title provider-setup__header">
@@ -599,6 +701,26 @@ export function ProviderSetupPage({
             aria-label={t.providerSetup.accountName}
           />
         </div>
+        {auth && selectedMethod ? (
+          <ProviderAuthSection
+            key={providerId}
+            providerId={providerId}
+            auth={auth}
+            selected={selectedMethod}
+            onSelect={(methodId) => {
+              // A problem reported for the previous choice no longer applies.
+              setMessage(null);
+              setValues((current) => ({ ...current, [auth.methodField]: methodId }));
+            }}
+            sessionStates={sessionStates}
+            onSessionStateChange={(methodId, next) => {
+              setSessionStates((current) => ({ ...current, [methodId]: next }));
+            }}
+            fieldsFor={(method) => authFields.get(method.id) ?? []}
+            renderField={renderField}
+            disabled={isBusy || blocked}
+          />
+        ) : null}
         {requiredCredentialFields.map(renderField)}
         {optionalCredentialFields.length > 0 ? (
           <details className="provider-setup__optional-group">
@@ -635,15 +757,15 @@ export function ProviderSetupPage({
           </details>
         ) : null}
       </div>
-      {message ? <div className="settings-message" role="status">{message}</div> : null}
-      {result?.errorCategory ? (
-        <div className="settings-message provider-setup__error-category">
-          {t.providerSetup.errorCategory(result.errorCategory)}
-        </div>
-      ) : null}
-      {result?.provider && result.success ? (
-        <div className="settings-message provider-setup__preview">
-          {t.providerSetup.providerPreview(result.provider.windows.length)}
+      {statusPanel ? (
+        <div
+          className={`provider-setup__status provider-setup__status--${statusPanel.tone}`}
+          role="status"
+          aria-live="polite"
+          data-testid="provider-setup-status"
+        >
+          <span className="provider-setup__status-title">{statusPanel.title}</span>
+          {statusPanel.detail ? <span className="provider-setup__status-detail">{statusPanel.detail}</span> : null}
         </div>
       ) : null}
       <div className="settings-actions provider-setup__actions">
