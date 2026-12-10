@@ -34,6 +34,39 @@ they exist.
   to take action because of it.
 - Keep the Chinese notes concise and group them as Added, Changed, Fixed, or
   Security only when that improves clarity.
+- **Write the notes from the commit range, never from memory.** Run
+  `npm run release:audit` before writing the version section and again before
+  committing `chore(release): prepare`. It lists every commit since the
+  previous tag that could be user-visible, and fails until each one has a
+  recorded decision in that section of `CHANGELOG.md`:
+  - a bullet that ends with `<!-- <hash> -->` maps the commit to that note
+    (one bullet may carry several hashes);
+  - a standalone `<!-- no-note <hash>: <reason> -->` line at the end of the
+    section records that the commit is not user-visible, and why.
+  Read each listed commit's message and diff to make the decision and to write
+  the bullet. The script does not understand commits and never writes a note;
+  it only makes an omission impossible.
+- `feat`, `fix`, and `perf` commits and breaking changes always need a
+  decision. `chore`, `docs`, and `refactor` need one as soon as they touch
+  product code or user-facing docs (`src/`, `src-tauri/src/`,
+  `examples/remote-providers/`, `docs/`, `README*`), which is why commit
+  types must be honest. `ci`, `build`, `test`, `style`, the `chore(release)`
+  and `chore(update)` commits, and soft types outside product paths are
+  internal by rule; a commit with no conventional type always needs one.
+- The release workflow strips the comments from the published notes, so they
+  never reach the GitHub Release or the in-app notes view (whose minimal
+  renderer would print them). References go into `CHANGELOG.md`; mirror the
+  bullets in `CHANGELOG.en.md`, which the audit checks for the same groups
+  and bullet counts. The audit also fails when `updates/notes/<version>.md`
+  no longer matches its section. To correct a version that is already
+  released, edit its CHANGELOG section, run
+  `npm run release:audit -- --write-published` to regenerate both published
+  files exactly as the workflow would, push them to `main` (the in-app view
+  reads them), and update the Release page with
+  `gh release edit v<version> --notes-file updates/notes/<version>.md`; the
+  Release page never needs a manual edit.
+- When the section is for a version that `package.json` does not name yet,
+  pass it explicitly: `npm run release:audit -- --version 1.12.0`.
 
 ## Release Checklist
 
@@ -81,6 +114,14 @@ past releases; verify them before pushing a release tag.
 - Installed Providers never upgrade themselves. When a release's feature needs
   a new provider script version, the release notes must say that the user has
   to check and apply the Provider updates after upgrading the app.
+- **Release notes cover the whole range.** v1.11.0 shipped notes written
+  around the last feature that landed (the device-code sign-in): the WebView2
+  recovery and the new Command Code Provider were left out and noticed only
+  after the release. `npm run release:audit` walks `v<previous>..<version>`
+  and fails on every commit that could be user-visible but has no recorded
+  decision (see Release Notes). The release workflow runs it on the tag before
+  building anything, and it refuses a shallow clone instead of auditing an
+  incomplete range.
 
 ## Source Of Truth
 
@@ -451,6 +492,26 @@ Run `providers:bundle` whenever `examples/remote-providers` changes; the
 generated `src-tauri/src/provider_bundle.json` is embedded into the exe and
 `cargo test` fails when it drifts.
 
+Release notes audit:
+
+```powershell
+npm run release:audit
+npm run release:audit -- --version 1.12.0
+npm run release:audit -- --write-published
+```
+
+`scripts/release-notes-audit.mjs` audits the `package.json` version (or
+`--version`) against every commit since the previous release tag. Each commit
+that could be user-visible must map to a bullet of that version's CHANGELOG
+section through a `<!-- hash -->` comment or carry a
+`<!-- no-note <hash>: <reason> -->` exclusion, both languages must have the
+same groups and bullet counts, and a published `updates/notes/<version>.md`
+must still match its section. `--write-published` regenerates both published
+files from the sections for a version that is already tagged, and refuses an
+unreleased version or a failing audit. The script has no dependencies, needs a
+full clone, and the release workflow runs it on the tag before building
+anything.
+
 Icons:
 
 ```powershell
@@ -584,6 +645,13 @@ If you touched release packaging, also consider:
 
 ```powershell
 npm run tauri -- build --no-bundle
+```
+
+If you prepared a release or edited a CHANGELOG section, the audit must pass
+for the version you touched:
+
+```powershell
+npm run release:audit
 ```
 
 If a check cannot run locally, state why and name the residual risk.

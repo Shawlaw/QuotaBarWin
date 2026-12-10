@@ -22,12 +22,22 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          # The release-notes audit walks the history back to the previous tag.
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
+
+      - name: Audit release notes
+        # Every commit since the previous tag that could be user-visible needs
+        # a recorded decision in the CHANGELOG section being published: a
+        # bullet carrying `<!-- hash -->`, or a `<!-- no-note hash: reason -->`
+        # exclusion. Fails here, before anything is built or published.
+        run: node scripts/release-notes-audit.mjs
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -93,7 +103,14 @@ jobs:
             $changelog = Get-Content $target.Source -Raw
             $notes = [regex]::Match($changelog, $pattern)
             if (-not $notes.Success) { throw "$($target.Source) does not contain release notes for $versionName" }
-            Set-Content -Path $target.Output -Value $notes.Value.Trim()
+            # `<!-- ... -->` comments record which commit a bullet belongs to
+            # (scripts/release-notes-audit.mjs). They are bookkeeping and never
+            # reach the published notes; keep this in sync with the audit's
+            # normalizePublishedNotes.
+            $body = [regex]::Replace($notes.Value, '(?s)<!--.*?-->', '')
+            $body = (($body -split "\r?\n") | ForEach-Object { $_.TrimEnd() }) -join "`n"
+            $body = [regex]::Replace($body, "\n{3,}", "`n`n")
+            Set-Content -Path $target.Output -Value $body.Trim()
           }
 
       - name: Create portable zip

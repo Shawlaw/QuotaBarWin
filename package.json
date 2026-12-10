@@ -25,6 +25,7 @@
     "icons:check": "node scripts/generate-icons.mjs --check",
     "providers:bundle": "node scripts/generate-provider-bundle.mjs",
     "providers:bundle:check": "node scripts/generate-provider-bundle.mjs --check",
+    "release:audit": "node scripts/release-notes-audit.mjs",
     "test": "vitest",
     "smoke": "vitest --run src/smoke.test.tsx",
     "smoke:webview-recovery": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/webview-recovery.smoke.ps1",

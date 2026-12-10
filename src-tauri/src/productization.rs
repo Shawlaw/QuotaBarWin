@@ -228,6 +228,25 @@ fn release_workflow_yaml_is_valid() {
     assert!(workflow.contains("Publish release notes file"));
     assert!(workflow.contains("updates/notes/${version}.md"));
     assert!(workflow.contains("updates/notes/${version}.en.md"));
+    // The release-notes audit needs the history back to the previous tag and
+    // runs before anything is built or published, so that a user-visible
+    // commit with no recorded decision in the CHANGELOG section fails the
+    // release instead of shipping without a note (v1.11.0 shipped without
+    // the WebView2 recovery and the Command Code Provider).
+    assert!(workflow.contains("fetch-depth: 0"));
+    assert!(workflow.contains("Audit release notes"));
+    assert!(workflow.contains("node scripts/release-notes-audit.mjs"));
+    let audit_step = workflow
+        .find("node scripts/release-notes-audit.mjs")
+        .expect("audit step");
+    let build_step = workflow
+        .find("run: npm run tauri -- build --no-bundle")
+        .expect("build step");
+    assert!(audit_step < build_step, "audit must run before the release build");
+    // Commit references in the CHANGELOG section are stripped from the
+    // published notes, the same way the audit's normalizePublishedNotes does.
+    assert!(workflow.contains("'(?s)<!--.*?-->'"));
+    assert!(workflow.contains("\"\\n{3,}\""));
     assert!(workflow.contains("git push origin HEAD:main"));
     assert!(workflow.contains(
         "notes-url: https://raw.githubusercontent.com/${{ github.repository }}/main/updates/notes/"
