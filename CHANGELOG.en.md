@@ -6,14 +6,20 @@ This file records user-visible changes in QuotaBarWin. Simplified Chinese counte
 
 ### Added
 
-- Providers can sign you in with a device code right on the setup page; the app stores the sign-in encrypted and renews it automatically. Codex Usage uses this to sign in to ChatGPT on its own, without Codex Desktop or the CLI running on the machine.
-- The sign-in panel shows the device code and the verification link, copies the code with one click, and reports its progress while it waits for the browser.
+- Providers can sign you in with a device code right on the setup page; the app stores the sign-in encrypted and renews it automatically. Codex Usage uses this to sign in to ChatGPT on its own, without Codex Desktop or the CLI running on the machine.<!-- 52e8aec -->
+- The sign-in panel shows the device code and the verification link, copies the code with one click, and reports its progress while it waits for the browser.<!-- 52e8aec -->
+- Added the Command Code subscription usage provider: it shows the 5-hour and weekly rolling limits and the monthly credits. Create the API key in Command Code Studio; when it is left empty, the sign-in of the local Command Code CLI is used instead. After upgrading, the provider is ready to be added on the add-provider page.<!-- 57822a6 -->
 
 ### Changed
 
-- The Codex Usage setup page offers the ChatGPT sign-in, the local Codex credentials, and manually entered credentials as one choice. When local credentials are detected they are selected by default with a notice, and the ChatGPT sign-in stays one click away; a selected source that lacks credentials says so instead of silently falling back to another.
-- Cancelling a sign-in and disconnecting an account ask for confirmation first. On the provider setup page the save and test results appear in a status block under the form.
+- The Codex Usage setup page offers the ChatGPT sign-in, the local Codex credentials, and manually entered credentials as one choice. When local credentials are detected they are selected by default with a notice, and the ChatGPT sign-in stays one click away; a selected source that lacks credentials says so instead of silently falling back to another.<!-- 52e8aec -->
+- Cancelling a sign-in and disconnecting an account ask for confirmation first. On the provider setup page the save and test results appear in a status block under the form.<!-- 52e8aec -->
+- Every Provider's setup page now shares one layout: the title, the form, and the footer actions line up, Advanced settings fold into an expandable section (required fields stay visible), and the Required marker sits next to the field title.<!-- e72a2e7 -->
 - Provider script update: Codex Usage is updated to 1.3.0. An installed Codex Usage does not upgrade by itself; after updating the app to 1.11.0, check and apply the Provider updates in Settings → Providers, and the ChatGPT sign-in appears on its setup page.
+
+### Fixed
+
+- A WebView2 interface process that crashes or stops responding no longer leaves the windows blank for good: the app reloads the window, or rebuilds the main window and the tray popup in place, while background refresh, the scheduler, and the Local API keep running. It recovers automatically at most 3 times in 10 minutes; after that, Restart QuotaBarWin in the tray menu restarts the app. The title-bar close button keeps working while the page cannot answer.<!-- 1e92868 -->
 
 ## [1.10.0] - 2026-12-01
 
