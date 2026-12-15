@@ -35,6 +35,10 @@ const e2eManagedSecretRoot = path.join(
   "providers",
   "e2e-remote-setup"
 );
+const e2eLocalManifestId = "e2e-local-manifest";
+const e2eLocalManifestName = "E2E Local Manifest";
+const e2eLocalManifestDir = path.join(e2eProviderRoot, "e2e-local-manifest-source");
+const e2eLocalManifestPath = path.join(e2eLocalManifestDir, "provider.json");
 const trayPopupLabel = "tray-popup";
 
 let driverProcess;
@@ -91,6 +95,7 @@ try {
   await switchToWindowWithTestId("open-overview");
   await dismissSecretEncryptionUpgradePrompt();
   await assertAppStartedAndShowsQuota();
+  await assertAddProviderInstalledSectionRoundTrip();
   await assertContextMenuIsFiltered();
   await assertConfigCanBeSaved();
   await assertProviderSetupCanSaveTestAndEnable();
@@ -143,7 +148,131 @@ async function assertAppStartedAndShowsQuota() {
   const slowProvider = await byTestId("provider-card-e2e-remote-slow");
   await slowProvider.waitForDisplayed({ timeout: 20000 });
   const slowStatus = await byTestId("provider-status-e2e-remote-slow");
-  assert.match(await slowStatus.getText(), /error|错误/i);
+  await slowStatus.waitForDisplayed({ timeout: 20000 });
+  let slowStatusText = "";
+  await app.waitUntil(async () => {
+    slowStatusText = await slowStatus.getText();
+    return /error|错误/i.test(slowStatusText);
+  }, {
+    timeout: 20000,
+    timeoutMsg: "Slow remote provider status did not report an error"
+  });
+  assert.match(slowStatusText, /error|错误/i);
+}
+
+// Covers the Add Provider page's installed-Providers section end to end: a
+// local manifest in the isolated portable fixture (no network, no credentials)
+// installs an instance, setup returns to the Add page, the installed row adds a
+// second instance, and both rows are removed so the seeded configuration is
+// left unchanged for the checks that follow.
+async function assertAddProviderInstalledSectionRoundTrip() {
+  await openSettingsCategory("providers");
+  const addProvider = await app.$(
+    '//section[@data-testid="providers-settings-section"]//button[normalize-space(.)="Add Provider"]'
+  );
+  await addProvider.waitForDisplayed({ timeout: 10000 });
+  await app.execute((target) => target.click(), addProvider);
+
+  const addPage = await byTestId("add-provider-page");
+  await addPage.waitForDisplayed({ timeout: 10000 });
+
+  const manifestInput = await byTestId("remote-provider-manifest-url-input");
+  await manifestInput.setValue(e2eLocalManifestPath);
+  assert.equal(await manifestInput.getValue(), e2eLocalManifestPath);
+
+  const installButton = await byTestId("install-remote-provider-manifest");
+  await app.waitUntil(() => installButton.isEnabled(), {
+    timeout: 5000,
+    timeoutMsg: "Install manifest button did not become enabled"
+  });
+  await clickByTestId("install-remote-provider-manifest");
+  await assertOnProviderSetupPage(e2eLocalManifestName);
+
+  await clickProviderSetupBack();
+  await assertInstalledRowsOnAddPage([e2eLocalManifestId]);
+
+  await clickByTestId(`installed-provider-add-account-${e2eLocalManifestId}`);
+  await assertOnProviderSetupPage(`${e2eLocalManifestName} 2`);
+
+  await clickProviderSetupBack();
+  const secondInstanceId = `${e2eLocalManifestId}-2`;
+  await assertInstalledRowsOnAddPage([e2eLocalManifestId, secondInstanceId]);
+
+  for (const [providerId, providerName] of [
+    [e2eLocalManifestId, e2eLocalManifestName],
+    [secondInstanceId, `${e2eLocalManifestName} 2`]
+  ]) {
+    await clickByTestId(`installed-provider-remove-${providerId}`);
+    const dialog = await app.$('[role="dialog"]');
+    await dialog.waitForDisplayed({ timeout: 10000 });
+    assert.ok((await dialog.getText()).includes(providerName));
+    await clickByTestId("confirm-remove-provider");
+    await app.waitUntil(
+      async () => {
+        const row = await byTestId(`installed-provider-${providerId}`);
+        return !(await row.isExisting());
+      },
+      {
+        timeout: 10000,
+        timeoutMsg: `Removed Provider ${providerId} is still listed on the Add Provider page`
+      }
+    );
+  }
+
+  const remainingIds = JSON.parse(fs.readFileSync(configPath, "utf8")).providers.map(({ id }) => id);
+  assert.deepEqual(remainingIds, [
+    "e2e-remote-fixture",
+    "e2e-remote-slow",
+    "e2e-remote-setup"
+  ]);
+
+  const backToSettings = await app.$(
+    '//section[@data-testid="add-provider-page"]//button[normalize-space(.)="Back to Settings"]'
+  );
+  await backToSettings.waitForDisplayed({ timeout: 10000 });
+  await app.execute((target) => target.click(), backToSettings);
+  await byTestId("providers-settings-section").then((section) =>
+    section.waitForDisplayed({ timeout: 10000 })
+  );
+  await openOverview();
+  console.log("Local manifest install, add account, and removal passed");
+}
+
+async function assertOnProviderSetupPage(providerName) {
+  const page = await byTestId("provider-setup-page");
+  await page.waitForDisplayed({ timeout: 20000 });
+  await app.waitUntil(async () => {
+    const heading = await page.$("h3");
+    return (await heading.isExisting())
+      && (await heading.getText()).trim() === `Set up ${providerName}`;
+  }, {
+    timeout: 20000,
+    timeoutMsg: `Provider setup page did not load for ${providerName}`
+  }).catch(async (error) => {
+    console.error(`Provider setup body while waiting for ${providerName}: ${await currentBodyText()}`);
+    throw error;
+  });
+}
+
+async function clickProviderSetupBack() {
+  const back = await app.$(
+    '//section[@data-testid="provider-setup-page"]//button[normalize-space(.)="Back"]'
+  );
+  await back.waitForDisplayed({ timeout: 10000 });
+  await app.execute((target) => {
+    target.scrollIntoView({ block: "center", inline: "nearest" });
+    target.click();
+  }, back);
+}
+
+async function assertInstalledRowsOnAddPage(providerIds) {
+  const addPage = await byTestId("add-provider-page");
+  await addPage.waitForDisplayed({ timeout: 10000 });
+  for (const providerId of providerIds) {
+    const row = await byTestId(`installed-provider-${providerId}`);
+    await row.waitForDisplayed({ timeout: 10000 });
+    assert.ok((await row.getText()).includes(e2eLocalManifestName));
+  }
 }
 
 async function logConfigStorageDiagnostics() {
@@ -537,6 +666,7 @@ function writeE2eConfig() {
       description: "Synthetic E2E credential."
     }]
   });
+  createLocalManifestFixture();
 
   fs.writeFileSync(
     configPath,
@@ -561,7 +691,7 @@ function writeE2eConfig() {
         },
         // The E2E suite supplies its own synthetic providers. Embedded
         // Providers are never auto-installed; startup seeding only materializes
-        // the official catalog cache, which the suite never loads.
+        // the official catalog cache.
         providers: [fixtureProvider, slowProvider, setupProvider]
       },
       null,
@@ -695,6 +825,38 @@ function createRemoteProviderCache({
   };
 }
 
+// A schema-2 builtin-js provider, installed through the Add Provider page
+// instead of being seeded into the config. It lives only beside the isolated
+// portable config and produces static output without credentials or network.
+function createLocalManifestFixture() {
+  const source = localManifestProviderSource();
+  fs.mkdirSync(e2eLocalManifestDir, { recursive: true });
+  fs.writeFileSync(path.join(e2eLocalManifestDir, "provider.js"), source);
+  fs.writeFileSync(
+    e2eLocalManifestPath,
+    JSON.stringify(
+      {
+        schemaVersion: 2,
+        id: e2eLocalManifestId,
+        displayName: e2eLocalManifestName,
+        version: "1.0.0",
+        minAppVersion: "1.0.0",
+        description: `${e2eLocalManifestName} generated by the E2E runner.`,
+        runtime: "builtin-js",
+        entry: "provider.js",
+        requiredEnvVars: [],
+        output: "provider-snapshot-v1",
+        permissions: [],
+        checksums: {
+          source: sourceChecksum(source)
+        }
+      },
+      null,
+      2
+    )
+  );
+}
+
 function sourceChecksum(source) {
   return `sha256:${createHash("sha256").update(source).digest("hex")}`;
 }
@@ -767,6 +929,28 @@ console.log(JSON.stringify({
     confidence: "exact"
   }]
 }));
+`;
+}
+
+function localManifestProviderSource() {
+  return `function main(qb) {
+  qb.log({ level: "info", stage: "e2e.localManifest", message: "local fixture snapshot ready" });
+  return {
+    status: "ok",
+    updatedAt: qb.now(),
+    windows: [{
+      id: "daily",
+      label: "Daily",
+      used: 18,
+      limit: 100,
+      unit: "percent",
+      usedPercent: 18,
+      resetAt: null,
+      resetText: null,
+      confidence: "exact"
+    }]
+  };
+}
 `;
 }
 

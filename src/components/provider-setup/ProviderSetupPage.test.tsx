@@ -975,8 +975,7 @@ test("method text follows the app language and falls back to the manifest text",
   );
 
   const chinese = renderPage(localized, {}, "zh-CN");
-  await screen.findByTestId("provider-setup-page");
-  expect(screen.getByText("凭据来源", { selector: "legend" })).toBeInTheDocument();
+  expect(await screen.findByText("凭据来源", { selector: "legend" })).toBeInTheDocument();
   expect(screen.getByRole("radio", { name: "Acme 登录" })).toBeChecked();
   expect(screen.getByText("独立登录要监控的 Acme 账号。")).toBeInTheDocument();
   expect(screen.getByText("未检测到：~/.acme/auth.json")).toBeInTheDocument();
@@ -992,8 +991,7 @@ test("method text follows the app language and falls back to the manifest text",
 
   // A language the manifest does not override reads the plain text throughout.
   const english = renderPage(localized, {}, "en");
-  await screen.findByTestId("provider-setup-page");
-  expect(screen.getByText("Credential source", { selector: "legend" })).toBeInTheDocument();
+  expect(await screen.findByText("Credential source", { selector: "legend" })).toBeInTheDocument();
   expect(screen.getByRole("radio", { name: "Acme sign-in" })).toBeChecked();
   expect(screen.getByText("Sign in to the Acme account to monitor. No local Acme is needed.")).toBeInTheDocument();
   expect(screen.getByText("Provide an access token or an auth file yourself.")).toBeInTheDocument();
