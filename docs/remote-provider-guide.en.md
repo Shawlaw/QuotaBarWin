@@ -32,9 +32,10 @@ under **Custom install**, and click **Install Provider**. The app opens account 
 return, the new instance appears under **Installed providers**, where you can configure it,
 add accounts, check for and apply updates, or remove it.
 
-**Add account** under **Installed providers** uses the instance’s saved manifest address and
-prefers a catalog cache entry for that same address when available. If the local manifest
-has moved, enter its new path under **Custom install** to add an account.
+When you check for or apply updates under **Installed providers**, the app reads each instance’s
+saved manifest address. **Add account** also uses the saved address and prefers a catalog cache
+entry for that address when available. If the local manifest has moved, enter its new path under
+**Custom install** to add an account.
 
 ## Manifest format (`provider.json`)
 

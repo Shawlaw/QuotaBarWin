@@ -564,6 +564,21 @@ fn load_registry_update_candidates(
     Ok(candidates)
 }
 
+fn registry_candidates_for_update_check(
+    config: &AppConfig,
+    log: &LogSink,
+    installed_manifest_only: bool,
+) -> Result<HashMap<String, RegistryUpdateCandidate>, String> {
+    if installed_manifest_only {
+        return Ok(HashMap::new());
+    }
+    load_registry_update_candidates(
+        &config.remote_provider_registry,
+        config.network_proxy.as_ref(),
+        log,
+    )
+}
+
 fn update_is_available(
     new_checksum: Option<&str>,
     trusted_checksum: Option<&str>,
@@ -1886,7 +1901,7 @@ pub async fn refresh_remote_provider(
     app: AppHandle,
     id: String,
 ) -> Result<crate::remote_provider::UpdateInfo, String> {
-    check_remote_updates_inner(app, Some(id))
+    check_remote_updates_inner(app, Some(id), false)
         .await?
         .into_iter()
         .next()
@@ -1894,13 +1909,17 @@ pub async fn refresh_remote_provider(
 }
 
 #[tauri::command]
-pub async fn check_remote_updates(app: AppHandle) -> Result<Vec<UpdateInfo>, String> {
-    check_remote_updates_inner(app, None).await
+pub async fn check_remote_updates(
+    app: AppHandle,
+    installed_manifest_only: Option<bool>,
+) -> Result<Vec<UpdateInfo>, String> {
+    check_remote_updates_inner(app, None, installed_manifest_only.unwrap_or(false)).await
 }
 
 async fn check_remote_updates_inner(
     app: AppHandle,
     only_id: Option<String>,
+    installed_manifest_only: bool,
 ) -> Result<Vec<UpdateInfo>, String> {
     let path = config_path_for_app(&app)?;
 
@@ -1908,11 +1927,8 @@ async fn check_remote_updates_inner(
         let loaded = load_or_create_config(&path)?;
         let log = LogSink::from_config_path(&path, &loaded.config);
         let global_proxy = loaded.config.network_proxy.clone();
-        let registry_update_candidates = load_registry_update_candidates(
-            &loaded.config.remote_provider_registry,
-            global_proxy.as_ref(),
-            &log,
-        )?;
+        let registry_update_candidates =
+            registry_candidates_for_update_check(&loaded.config, &log, installed_manifest_only)?;
         // Network requests below are long; committing a whole stale snapshot
         // afterwards would revert concurrent adopt/setup/renderer saves. Only
         // each provider's `lastCheckedAt` is committed, field-level.
@@ -2329,6 +2345,31 @@ mod tests {
             legacy_sources[0].proxy_url.as_deref(),
             Some("http://legacy-proxy.example.com")
         );
+    }
+
+    #[test]
+    fn installed_manifest_checks_ignore_conflicting_registry_candidates() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let registry = dir.path().join("registry.json");
+        fs::write(
+            &registry,
+            r#"{"schemaVersion":1,"providers":[{"id":"local-provider","providerUrl":"catalog/provider.json"}]}"#,
+        )
+        .expect("registry file");
+        let mut config = crate::config::default_config();
+        config.remote_provider_registry.registry_url = Some(registry.to_string_lossy().into_owned());
+        config.remote_provider_registry.sources.clear();
+        let log = LogSink::from_config_path(&dir.path().join("config.json"), &config);
+
+        let registry_candidates = registry_candidates_for_update_check(&config, &log, false)
+            .expect("enabled registry candidates");
+        assert_eq!(
+            Path::new(&registry_candidates["local-provider"].manifest_url),
+            dir.path().join("catalog").join("provider.json")
+        );
+        assert!(registry_candidates_for_update_check(&config, &log, true)
+            .expect("installed manifests do not need registries")
+            .is_empty());
     }
 
     fn remote_provider(id: &str, name: &str, manifest_url: &str) -> ProviderConfig {

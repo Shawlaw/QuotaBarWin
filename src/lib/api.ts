@@ -846,12 +846,15 @@ export async function refreshRemoteProvider(id: string): Promise<UpdateInfo> {
   return invoke<UpdateInfo>("refresh_remote_provider", { id });
 }
 
-export async function checkRemoteUpdates(): Promise<UpdateInfo[]> {
+export async function checkRemoteUpdates(installedManifestOnly = false): Promise<UpdateInfo[]> {
   if (!hasTauriInternals()) {
     return [];
   }
 
-  return invoke<UpdateInfo[]>("check_remote_updates");
+  return invoke<UpdateInfo[]>(
+    "check_remote_updates",
+    installedManifestOnly ? { installedManifestOnly } : undefined
+  );
 }
 
 export async function applyRemoteUpdate(

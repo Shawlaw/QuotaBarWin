@@ -371,6 +371,20 @@ export function SettingsPanel({
   const availableUpdateCount = config.providers.filter(
     (provider) => updateInfo[provider.id]?.available
   ).length;
+  // The Add page manages installed instances against their saved manifest. A
+  // registry check on the main Providers view can leave an update for the same
+  // id that points at another manifest address; never surface it on Add.
+  const installedUpdateInfo: Record<string, UpdateInfo> = Object.fromEntries(
+    Object.entries(updateInfo).filter(([providerId, update]) => {
+      if (!update.updateManifestUrl) {
+        return true;
+      }
+      return (
+        config.providers.find((provider) => provider.id === providerId)?.manifestUrl ===
+        update.updateManifestUrl
+      );
+    })
+  );
   // The add/source catalog holds draft edits and starts persisted provider
   // operations; freeze it while any of them is in flight so a late persisted
   // config merge cannot overwrite a fresh edit (or vice versa).
@@ -698,11 +712,15 @@ export function SettingsPanel({
     }
   }
 
-  async function handleCheckAllUpdates() {
+  async function handleCheckAllUpdates(installedManifestOnly = false) {
     setRemoteMessage(null);
     setIsCheckingProviderUpdates(true);
     try {
-      const result = await checkRemoteUpdates();
+      // Main Providers checks follow registry entries; the Add page's installed
+      // section checks each instance against its saved manifest.
+      const result = installedManifestOnly
+        ? await checkRemoteUpdates(true)
+        : await checkRemoteUpdates();
       setUpdateInfo(Object.fromEntries(result.map((update) => [update.id, update])));
       const updated = await getConfig();
       acceptPersistedConfig(updated);
@@ -721,11 +739,21 @@ export function SettingsPanel({
     }
   }
 
-  async function handleApplyUpdate(providerId: string) {
+  async function handleApplyUpdate(
+    providerId: string,
+    updateManifestUrl?: string | null
+  ) {
     setRemoteMessage(null);
     setIsApplyingProviderUpdates(true);
     try {
-      await applyRemoteUpdate(providerId, updateInfo[providerId]?.updateManifestUrl);
+      // Main updates keep their checked registry manifest URL; the Add page
+      // passes null so the backend always applies the instance's saved manifest.
+      await applyRemoteUpdate(
+        providerId,
+        updateManifestUrl === undefined
+          ? updateInfo[providerId]?.updateManifestUrl
+          : updateManifestUrl
+      );
       setUpdateInfo((current) => {
         const next = { ...current };
         delete next[providerId];
@@ -1451,7 +1479,7 @@ function renderUnsavedChangesDialog() {
             view={providerSettingsView}
             registrySettings={remoteProviderRegistrySettings(config)}
             installedProviders={config.providers}
-            updateInfo={updateInfo}
+            updateInfo={installedUpdateInfo}
             managementMessage={remoteMessage}
             onConfigureProvider={(providerId) =>
               requestOpenProviderSetup(providerId, "add")
@@ -1466,7 +1494,7 @@ function renderUnsavedChangesDialog() {
             }}
             onApplyUpdate={(providerId) => {
               void runWithUnsavedChangesProtection(() =>
-                handleApplyUpdate(providerId)
+                handleApplyUpdate(providerId, null)
               );
             }}
             onToggleProviderEnabled={(providerId, enabled) => {
@@ -1476,7 +1504,9 @@ function renderUnsavedChangesDialog() {
               }
             }}
             onCheckUpdates={() => {
-              void runWithUnsavedChangesProtection(handleCheckAllUpdates);
+              void runWithUnsavedChangesProtection(() =>
+                handleCheckAllUpdates(true)
+              );
             }}
             checkingUpdates={isCheckingProviderUpdates}
             onRegistrySettingsChange={(remoteProviderRegistry) =>

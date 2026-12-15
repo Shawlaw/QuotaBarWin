@@ -39,6 +39,24 @@ const e2eLocalManifestId = "e2e-local-manifest";
 const e2eLocalManifestName = "E2E Local Manifest";
 const e2eLocalManifestDir = path.join(e2eProviderRoot, "e2e-local-manifest-source");
 const e2eLocalManifestPath = path.join(e2eLocalManifestDir, "provider.json");
+const e2eLocalManifestUpdatedVersion = "1.1.0";
+const e2eConflictingManifestVersion = "9.0.0";
+const e2eConflictingRegistryDir = path.join(
+  e2eProviderRoot,
+  "e2e-conflicting-registry"
+);
+const e2eConflictingRegistryPath = path.join(
+  e2eConflictingRegistryDir,
+  "registry.json"
+);
+const e2eConflictingManifestDir = path.join(
+  e2eConflictingRegistryDir,
+  "conflict"
+);
+const e2eConflictingManifestPath = path.join(
+  e2eConflictingManifestDir,
+  "provider.json"
+);
 const trayPopupLabel = "tray-popup";
 
 let driverProcess;
@@ -162,9 +180,11 @@ async function assertAppStartedAndShowsQuota() {
 
 // Covers the Add Provider page's installed-Providers section end to end: a
 // local manifest in the isolated portable fixture (no network, no credentials)
-// installs an instance, setup returns to the Add page, the installed row adds a
-// second instance, and both rows are removed so the seeded configuration is
-// left unchanged for the checks that follow.
+// installs an instance, its saved manifest is bumped while a conflicting local
+// registry entry advertises the same id from another manifest, the Add page
+// checks and applies the local update, setup returns to the Add page, the
+// installed row adds a second instance, and both rows are removed so the
+// seeded configuration is left unchanged for the checks that follow.
 async function assertAddProviderInstalledSectionRoundTrip() {
   await openSettingsCategory("providers");
   const addProvider = await app.$(
@@ -190,6 +210,57 @@ async function assertAddProviderInstalledSectionRoundTrip() {
 
   await clickProviderSetupBack();
   await assertInstalledRowsOnAddPage([e2eLocalManifestId]);
+
+  const installed = readE2eProviderFromConfig(e2eLocalManifestId);
+  assert.equal(installed?.version, "1.0.0");
+  assert.equal(installed?.manifestUrl, e2eLocalManifestPath);
+
+  // The isolated registry already advertises the same id from version 9.0.0.
+  // Bumping the installed manifest to 1.1.0 proves the Add page checks and
+  // applies the saved manifest address instead of the conflicting registry copy.
+  // A version bump alone is not an update when the source checksum is
+  // unchanged, so the new manifest also ships a changed script.
+  writeLocalManifestFixture(e2eLocalManifestUpdatedVersion, `${e2eLocalManifestUpdatedVersion} snapshot ready`);
+  await clickByTestId("installed-providers-check-updates");
+  const applyUpdate = await byTestId(
+    `installed-provider-apply-update-${e2eLocalManifestId}`
+  );
+  await applyUpdate.waitForDisplayed({
+    timeout: 20000,
+    timeoutMsg: "Add Provider update check did not offer the local manifest update"
+  });
+  await app.waitUntil(() => applyUpdate.isEnabled(), {
+    timeout: 10000,
+    timeoutMsg: "Add Provider update action did not become enabled"
+  });
+  await clickByTestId(`installed-provider-apply-update-${e2eLocalManifestId}`);
+  await app.waitUntil(
+    () => {
+      const provider = readE2eProviderFromConfig(e2eLocalManifestId);
+      return provider?.version === e2eLocalManifestUpdatedVersion
+        && provider?.manifestUrl === e2eLocalManifestPath;
+    },
+    {
+      timeout: 20000,
+      timeoutMsg: "Add Provider update did not apply the local manifest version in place"
+    }
+  );
+  const updated = readE2eProviderFromConfig(e2eLocalManifestId);
+  assert.equal(updated?.version, e2eLocalManifestUpdatedVersion);
+  assert.equal(updated?.manifestUrl, e2eLocalManifestPath);
+
+  const updatedRow = await byTestId(`installed-provider-${e2eLocalManifestId}`);
+  await app.waitUntil(async () => (await updatedRow.getText()).includes(e2eLocalManifestUpdatedVersion), {
+    timeout: 10000,
+    timeoutMsg: "Add Provider row did not show the local manifest version"
+  });
+  const addAccount = await byTestId(
+    `installed-provider-add-account-${e2eLocalManifestId}`
+  );
+  await app.waitUntil(() => addAccount.isEnabled(), {
+    timeout: 10000,
+    timeoutMsg: "Installed provider actions did not re-enable after applying the update"
+  });
 
   await clickByTestId(`installed-provider-add-account-${e2eLocalManifestId}`);
   await assertOnProviderSetupPage(`${e2eLocalManifestName} 2`);
@@ -235,7 +306,7 @@ async function assertAddProviderInstalledSectionRoundTrip() {
     section.waitForDisplayed({ timeout: 10000 })
   );
   await openOverview();
-  console.log("Local manifest install, add account, and removal passed");
+  console.log("Local manifest install, saved-source update, add account, and removal passed");
 }
 
 async function assertOnProviderSetupPage(providerName) {
@@ -306,6 +377,11 @@ function assertE2eConfigWritten() {
     ["ready", "ready", "pending"]
   );
   console.log(`E2E config seeded at ${configPath}`);
+}
+
+function readE2eProviderFromConfig(providerId) {
+  const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+  return config.providers.find(({ id }) => id === providerId);
 }
 
 async function assertConfigCanBeSaved() {
@@ -666,7 +742,8 @@ function writeE2eConfig() {
       description: "Synthetic E2E credential."
     }]
   });
-  createLocalManifestFixture();
+  writeLocalManifestFixture();
+  createConflictingLocalRegistryFixture();
 
   fs.writeFileSync(
     configPath,
@@ -684,7 +761,9 @@ function writeE2eConfig() {
         trayPopupPosition: null,
         trayPopupSize: null,
         remoteProviderRegistry: {
-          registryUrl: null,
+          // The conflicting local registry lets the installed-section update
+          // check prove it follows each installed manifest address.
+          registryUrl: e2eConflictingRegistryPath,
           providerProxyUrl: null,
           autoUpdate: false,
           sources: []
@@ -828,8 +907,8 @@ function createRemoteProviderCache({
 // A schema-2 builtin-js provider, installed through the Add Provider page
 // instead of being seeded into the config. It lives only beside the isolated
 // portable config and produces static output without credentials or network.
-function createLocalManifestFixture() {
-  const source = localManifestProviderSource();
+function writeLocalManifestFixture(version = "1.0.0", message = "local fixture snapshot ready") {
+  const source = localManifestProviderSource(message);
   fs.mkdirSync(e2eLocalManifestDir, { recursive: true });
   fs.writeFileSync(path.join(e2eLocalManifestDir, "provider.js"), source);
   fs.writeFileSync(
@@ -839,7 +918,7 @@ function createLocalManifestFixture() {
         schemaVersion: 2,
         id: e2eLocalManifestId,
         displayName: e2eLocalManifestName,
-        version: "1.0.0",
+        version,
         minAppVersion: "1.0.0",
         description: `${e2eLocalManifestName} generated by the E2E runner.`,
         runtime: "builtin-js",
@@ -850,6 +929,54 @@ function createLocalManifestFixture() {
         checksums: {
           source: sourceChecksum(source)
         }
+      },
+      null,
+      2
+    )
+  );
+}
+
+// A local registry entry that reuses the local provider's id but points at a
+// separate manifest. It is prepared offline so the Add page can only reach the
+// conflicting manifest through the registry, never the installed manifest URL.
+function createConflictingLocalRegistryFixture() {
+  const source = localManifestProviderSource();
+  fs.mkdirSync(e2eConflictingManifestDir, { recursive: true });
+  fs.writeFileSync(path.join(e2eConflictingManifestDir, "provider.js"), source);
+  fs.writeFileSync(
+    e2eConflictingManifestPath,
+    JSON.stringify(
+      {
+        schemaVersion: 2,
+        id: e2eLocalManifestId,
+        displayName: e2eLocalManifestName,
+        version: e2eConflictingManifestVersion,
+        minAppVersion: "1.0.0",
+        description: `${e2eLocalManifestName} conflicting registry copy generated by the E2E runner.`,
+        runtime: "builtin-js",
+        entry: "provider.js",
+        requiredEnvVars: [],
+        output: "provider-snapshot-v1",
+        permissions: [],
+        checksums: {
+          source: sourceChecksum(source)
+        }
+      },
+      null,
+      2
+    )
+  );
+  fs.writeFileSync(
+    e2eConflictingRegistryPath,
+    JSON.stringify(
+      {
+        schemaVersion: 1,
+        providers: [
+          {
+            id: e2eLocalManifestId,
+            providerUrl: "conflict/provider.json"
+          }
+        ]
       },
       null,
       2
@@ -932,9 +1059,9 @@ console.log(JSON.stringify({
 `;
 }
 
-function localManifestProviderSource() {
+function localManifestProviderSource(message = "local fixture snapshot ready") {
   return `function main(qb) {
-  qb.log({ level: "info", stage: "e2e.localManifest", message: "local fixture snapshot ready" });
+  qb.log({ level: "info", stage: "e2e.localManifest", message: "${message}" });
   return {
     status: "ok",
     updatedAt: qb.now(),

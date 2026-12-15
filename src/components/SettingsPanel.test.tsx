@@ -11,7 +11,7 @@ import type {
   QuotaWindow,
   RemoteProviderConfig,
 } from "../types";
-import type { AppUpdateInfo } from "../lib/api";
+import type { AppUpdateInfo, UpdateInfo } from "../lib/api";
 
 const apiMocks = vi.hoisted(() => {
   const state: { config: AppConfig | null } = { config: null };
@@ -38,7 +38,7 @@ const apiMocks = vi.hoisted(() => {
       notesUrl: "https://example.com/releases/v1.0.4",
       downloaded: false,
     })),
-    checkRemoteUpdates: vi.fn(async () => [
+    checkRemoteUpdates: vi.fn(async (): Promise<UpdateInfo[]> => [
       {
         id: "remote-kimi",
         available: true,
@@ -641,12 +641,16 @@ test("custom_manifest_install_finishes_setup_back_on_the_add_page", async () => 
 test("add_provider_page_check_updates_shows_result_and_clears_apply_after_success", async () => {
   apiMocks.checkRemoteUpdates.mockClear();
   apiMocks.applyRemoteUpdate.mockClear();
+  apiMocks.checkRemoteUpdates.mockResolvedValueOnce([
+    { ...remoteUpdate, updateManifestUrl: "https://example.com/provider.json" },
+  ]);
   renderSettings(configWithProviders([remoteProvider]));
 
   fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
   expect(await screen.findByTestId("add-provider-page")).toBeInTheDocument();
 
   fireEvent.click(screen.getByTestId("installed-providers-check-updates"));
+  expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledWith(true);
   expect(await screen.findByText("1 update(s) available")).toBeInTheDocument();
   const apply = await screen.findByTestId("installed-provider-apply-update-remote-kimi");
 
@@ -659,7 +663,7 @@ test("add_provider_page_check_updates_shows_result_and_clears_apply_after_succes
   );
   expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledWith(
     "remote-kimi",
-    "https://registry.example.com/kimi/provider.json",
+    null,
   );
   expect(
     within(screen.getByTestId("installed-provider-remote-kimi")).getByText("1.1.0"),
@@ -683,6 +687,7 @@ test("add_provider_page_freezes_catalog_during_update_operations", async () => {
 
   fireEvent.click(screen.getByTestId("installed-providers-check-updates"));
   await waitFor(() => expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledTimes(1));
+  expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledWith(true);
   expect(screen.getByTestId("installed-provider-enabled-remote-kimi")).toBeDisabled();
   expect(screen.getByTestId("installed-providers-check-updates")).toBeDisabled();
   expect(screen.getByTestId("installed-providers-check-updates")).toHaveTextContent(
@@ -690,7 +695,7 @@ test("add_provider_page_freezes_catalog_during_update_operations", async () => {
   );
 
   await act(async () => {
-    resolveCheck([remoteUpdate]);
+    resolveCheck([{ ...remoteUpdate, updateManifestUrl: null }]);
   });
   expect(await screen.findByText("1 update(s) available")).toBeInTheDocument();
   expect(screen.getByTestId("installed-provider-enabled-remote-kimi")).toBeEnabled();
@@ -707,6 +712,7 @@ test("add_provider_page_freezes_catalog_during_update_operations", async () => {
     await screen.findByTestId("installed-provider-apply-update-remote-kimi"),
   );
   await waitFor(() => expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledTimes(1));
+  expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledWith("remote-kimi", null);
   expect(screen.getByTestId("installed-provider-apply-update-remote-kimi")).toBeDisabled();
   expect(screen.getByTestId("installed-provider-enabled-remote-kimi")).toBeDisabled();
 
@@ -727,11 +733,44 @@ test("add_provider_page_check_updates_failure_shows_the_ipc_error_string", async
   expect(await screen.findByTestId("add-provider-page")).toBeInTheDocument();
   fireEvent.click(screen.getByTestId("installed-providers-check-updates"));
 
+  expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledWith(true);
   expect(await screen.findByText("Registry is unavailable")).toBeInTheDocument();
   expect(
     screen.queryByTestId("installed-provider-apply-update-remote-kimi"),
   ).not.toBeInTheDocument();
   expect(screen.getByTestId("installed-provider-enabled-remote-kimi")).toBeEnabled();
+});
+
+test("main_registry_update_at_another_address_does_not_appear_on_the_add_page", async () => {
+  apiMocks.checkRemoteUpdates.mockClear();
+  renderSettings(configWithProviders([remoteProvider]));
+
+  // The main Providers view checks registry entries: this update points at the
+  // registry's manifest address, not the installed instance's saved manifest.
+  fireEvent.click(screen.getByRole("button", { name: "Check Updates" }));
+  await screen.findByText("1 update(s) available");
+  expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledTimes(1);
+  expect(apiMocks.checkRemoteUpdates).not.toHaveBeenCalledWith(true);
+  expect(screen.getByTestId("apply-provider-update-remote-kimi")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+  expect(await screen.findByTestId("add-provider-page")).toBeInTheDocument();
+  expect(await screen.findByTestId("installed-provider-remote-kimi")).toBeInTheDocument();
+  expect(
+    screen.queryByTestId("installed-provider-apply-update-remote-kimi"),
+  ).not.toBeInTheDocument();
+
+  // Checking from the Add page checks the saved manifest and can surface the
+  // update again under that address.
+  apiMocks.checkRemoteUpdates.mockClear();
+  apiMocks.checkRemoteUpdates.mockResolvedValueOnce([
+    { ...remoteUpdate, updateManifestUrl: "https://example.com/provider.json" },
+  ]);
+  fireEvent.click(screen.getByTestId("installed-providers-check-updates"));
+  expect(
+    await screen.findByTestId("installed-provider-apply-update-remote-kimi"),
+  ).toBeInTheDocument();
+  expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledWith(true);
 });
 
 test("discarded_dirty_draft_install_failure_shows_inline_error_and_allows_retry", async () => {
@@ -1081,6 +1120,7 @@ test("settings_checks_and_applies_remote_provider_update", async () => {
 
   await screen.findByText("1 update(s) available");
   expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledTimes(1);
+  expect(apiMocks.checkRemoteUpdates).not.toHaveBeenCalledWith(true);
   expect(screen.getByTestId("apply-provider-update-remote-kimi")).toBeInTheDocument();
 
   fireEvent.click(screen.getByTestId("apply-provider-update-remote-kimi"));
