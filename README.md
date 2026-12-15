@@ -32,7 +32,7 @@ macOS 用户可以使用或参考 [CodexBar](https://github.com/steipete/CodexBa
 
 - 平台：**Windows**
 - 分发方式：**绿色版 portable zip + 单 exe**
-- 当前版本：**v1.11.0**
+- 当前版本：**v1.12.0**
 - 技术栈：Tauri 2、Rust 2021、React 19、TypeScript、Vite
 - 当前配置 schema version：**29**
 
@@ -44,7 +44,7 @@ macOS 用户可以使用或参考 [CodexBar](https://github.com/steipete/CodexBa
 
 <p align="center">
   <img src="assets/screenshots/readme-zh-overview.png" alt="QuotaBarWin 中文版概览页截图" width="49%">
-  <img src="assets/screenshots/readme-zh-settings-providers.png" alt="QuotaBarWin 中文版设置页提供方分类截图" width="49%">
+  <img src="assets/screenshots/readme-zh-settings-providers.png" alt="QuotaBarWin 添加提供方页和已安装提供方列表截图" width="49%">
 </p>
 
 <p align="center">

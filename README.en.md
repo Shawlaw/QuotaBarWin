@@ -32,7 +32,7 @@ Default documentation is Simplified Chinese: [README.md](README.md).
 
 - Platform: **Windows**
 - Distribution: **portable zip + single exe**
-- Current version: **v1.11.0**
+- Current version: **v1.12.0**
 - Stack: Tauri 2, Rust 2021, React 19, TypeScript, Vite
 - Current config schema version: **29**
 
@@ -44,7 +44,7 @@ The main window includes the overview, event history, and categorized settings p
 
 <p align="center">
   <img src="assets/screenshots/readme-zh-overview.png" alt="QuotaBarWin overview screenshot" width="49%">
-  <img src="assets/screenshots/readme-zh-settings-providers.png" alt="QuotaBarWin settings Providers category screenshot" width="49%">
+  <img src="assets/screenshots/readme-zh-settings-providers.png" alt="QuotaBarWin Add Provider page with its installed providers list" width="49%">
 </p>
 
 <p align="center">

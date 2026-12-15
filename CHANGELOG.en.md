@@ -2,11 +2,12 @@
 
 This file records user-visible changes in QuotaBarWin. Simplified Chinese counterpart: [CHANGELOG.md](CHANGELOG.md).
 
-## [1.12.0] - Unreleased
+## [1.12.0] - 2026-12-15
 
 ### Added
 
 - The Add Provider page now lists every installed Provider, including those installed from a local manifest. From this page, you can configure, enable or disable, add accounts, check for and apply updates, or remove Providers.<!-- 951d0c7 -->
+- Checking for and applying updates under Add Provider reads each instance's saved manifest address. A local manifest that shares an id with a catalog entry is no longer redirected to the catalog manifest.<!-- 8d2f198 -->
 
 ## [1.11.0] - 2026-12-09
 
