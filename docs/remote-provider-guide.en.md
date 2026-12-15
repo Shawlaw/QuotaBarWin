@@ -25,6 +25,17 @@ instance can have its own name, environment variables, timeout, and window
 display preferences. Configure runtime proxy through Provider environment
 variables; the project-wide proxy is only a fallback when that value is absent.
 
+## Install from a manifest URL or local path
+
+Open **Settings → Providers → Add Provider**, enter the raw URL or local path of `provider.json`
+under **Custom install**, and click **Install Provider**. The app opens account setup. When you
+return, the new instance appears under **Installed providers**, where you can configure it,
+add accounts, check for and apply updates, or remove it.
+
+**Add account** under **Installed providers** uses the instance’s saved manifest address and
+prefers a catalog cache entry for that same address when available. If the local manifest
+has moved, enter its new path under **Custom install** to add an account.
+
 ## Manifest format (`provider.json`)
 
 ```json
@@ -666,7 +677,7 @@ default file:
 ```
 
 For multiple accounts, explicitly set the mapping in each local provider
-instance under **Settings → Providers → Edit → Environment variables**. The left
+instance under **Settings → Providers → Advanced → Environment variables**. The left
 side of `=` stays the environment variable name that the script expects; the
 right side is the local secret file name for that account.
 
@@ -962,7 +973,7 @@ See [`examples/remote-providers/`](../examples/remote-providers) for complete sa
 - `deepseek-balance` — DeepSeek pay-as-you-go balance via `${secret:DEEPSEEK_API_KEY}` plus optional local balance display settings.
 - `time-flies` — Local timezone and current time; no credentials required.
 
-To host your own, upload a directory containing `provider.json` + the source file and paste the raw `provider.json` URL into QuotaBarWin.
+To host your own, upload a directory containing `provider.json` + the source file, then install it from its raw `provider.json` URL or a local path as described in [Install from a manifest URL or local path](#install-from-a-manifest-url-or-local-path).
 
 ## Updating a remote provider
 

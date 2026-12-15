@@ -369,6 +369,10 @@ export type I18nCatalog = {
     accountAdded: string;
     installProviderFailed: string;
     installedCount: (count: number) => string;
+    installedProviders: string;
+    installedSourceCatalog: string;
+    installedSourceLocal: string;
+    installedSourceUrl: string;
     openGuide: string;
     registryUrl: string;
     registryUrlPlaceholder: string;
@@ -992,6 +996,10 @@ export const en: I18nCatalog = {
     accountAdded: "Account added",
     installProviderFailed: "Failed to install provider",
     installedCount: (count) => `${count} installed`,
+    installedProviders: "Installed providers",
+    installedSourceCatalog: "Available in catalog",
+    installedSourceLocal: "Local manifest",
+    installedSourceUrl: "Manifest URL",
     openGuide: "Open Guide",
     registryUrl: "Registry URL",
     registryUrlPlaceholder: "https://... or file:///... or local path to registry.json",
@@ -1664,6 +1672,10 @@ export const zhCN: I18nCatalog = {
     accountAdded: "账号已添加",
     installProviderFailed: "安装提供方失败",
     installedCount: (count) => `已安装 ${count} 个`,
+    installedProviders: "已安装提供方",
+    installedSourceCatalog: "目录可用",
+    installedSourceLocal: "本地清单",
+    installedSourceUrl: "清单 URL",
     openGuide: "打开指南",
     registryUrl: "注册表 URL",
     registryUrlPlaceholder: "https://...、file:///... 或 registry.json 本地路径",

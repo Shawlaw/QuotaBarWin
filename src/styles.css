@@ -1963,6 +1963,14 @@ button:disabled {
   grid-template-columns: minmax(160px, 1fr) auto auto;
 }
 
+.remote-provider-summary--installed {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.remote-provider-summary--installed .remote-provider-badges {
+  justify-content: flex-start;
+}
+
 .remote-provider-identity {
   display: grid;
   gap: 2px;

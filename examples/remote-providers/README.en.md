@@ -15,7 +15,7 @@ Each subdirectory contains:
 
 `manifest.example.json` is a standalone, minimal manifest template you can copy when creating your own provider. Keep schema 2 and `minAppVersion` for `builtin-js`; otherwise the new Provider is rejected. This lets older apps stop safely before downloading an incompatible script.
 
-`registry.json` is a provider registry that lists all example providers. Paste its URL/path into **Settings → Providers → Remote Sources → Registry URL** and click **Install Registry** to install them all at once.
+`registry.json` is a provider registry that lists all example providers. In QuotaBarWin, open **Settings → Providers → Add Provider**, click **Manage Source**, add its URL or local path with **Add Source**, and save. The app returns to the Add Provider page, where you can install the examples one by one.
 
 ## Providers
 
@@ -34,9 +34,9 @@ The top-level README is only an index. Each provider directory's `api.md` record
 ## Usage
 
 1. Upload the whole `remote-providers/` directory to a static host (e.g., GitHub Raw).
-2. In QuotaBarWin, go to **Settings → Providers → Remote Sources**.
-3. Paste the raw URL of `registry.json` into **Registry URL** and click **Install Registry**.
-4. Review the install summary.
+2. In QuotaBarWin, open **Settings → Providers → Add Provider** and click **Manage Source**.
+3. Click **Add Source**, paste the raw URL of `registry.json` or a local path into **Registry URL or local path**, and save to return to the Add Provider page.
+4. Click **Install** on the examples you want in the recommended catalog.
 
 For this repository, the hosted example registry URL is:
 

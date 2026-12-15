@@ -554,6 +554,10 @@ describe("runAudit against a real repository", () => {
       expect(blocked.status).toBe(2);
       expect(blocked.stderr.trim()).toBe("release-notes audit cannot run: this is a shallow clone, so the commit range would be incomplete; run `git fetch --unshallow --tags` first (or pass --allow-shallow)");
       expect(blocked.stderr).not.toContain("\n    at ");
+
+      const malformed = spawnSync(process.execPath, [script, "--repo", shallow, "--version", "next"], { encoding: "utf8" });
+      expect(malformed.status).toBe(2);
+      expect(malformed.stderr.trim()).toBe('release-notes audit cannot run: cannot audit version "next"');
     } finally {
       rmSync(shallow, { recursive: true, force: true });
     }
