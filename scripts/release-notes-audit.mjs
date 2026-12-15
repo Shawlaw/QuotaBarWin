@@ -515,15 +515,14 @@ export function runAudit({
   allowShallow = false,
   writePublished = false,
 } = {}) {
+  const targetVersion = version ?? JSON.parse(readFileSync(path.join(repoDir, "package.json"), "utf8")).version;
+  if (!/^\d+\.\d+\.\d+$/.test(targetVersion)) {
+    throw new Error(`cannot audit version "${targetVersion}"`);
+  }
   if (git(repoDir, ["rev-parse", "--is-shallow-repository"]).trim() === "true" && !allowShallow) {
     throw new Error(
       "this is a shallow clone, so the commit range would be incomplete; run `git fetch --unshallow --tags` first (or pass --allow-shallow)",
     );
-  }
-  const packageVersion = JSON.parse(readFileSync(path.join(repoDir, "package.json"), "utf8")).version;
-  const targetVersion = version ?? packageVersion;
-  if (!/^\d+\.\d+\.\d+$/.test(targetVersion)) {
-    throw new Error(`cannot audit version "${targetVersion}"`);
   }
   const tag = `v${targetVersion}`;
   const tagged = resolveCommit(repoDir, tag) !== null;
