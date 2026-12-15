@@ -451,6 +451,10 @@ test("api_invokes_remote_provider_commands", async () => {
   await expect(checkRemoteUpdates()).resolves.toEqual([
     { id: "remote-kimi", available: true, newChecksum: "sha256:abc" },
   ]);
+  await expect(checkRemoteUpdates(true)).resolves.toEqual([
+    { id: "remote-kimi", available: true, newChecksum: "sha256:abc" },
+  ]);
+  expect(payloads.check_remote_updates).toEqual({ installedManifestOnly: true });
 
   expect(payloads.install_remote_provider_registry).toEqual({
     url: "https://example.com/registry.json",
