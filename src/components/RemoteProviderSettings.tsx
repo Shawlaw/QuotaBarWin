@@ -7,6 +7,8 @@ import type {
   RemoteProviderRegistrySource,
   RegistryMigrationResult
 } from "../types";
+import type { UpdateInfo } from "../lib/api";
+import { mutationMessage } from "../lib/configMutation";
 import { DEFAULT_REMOTE_PROVIDER_REGISTRY_URL } from "../lib/defaults";
 import { useI18n } from "../i18n";
 
@@ -24,7 +26,9 @@ type SourceCatalogEntry = RemoteProviderCatalogEntry & {
 type RemoteProviderSettingsProps = {
   view: RemoteProviderSettingsView;
   registrySettings: RemoteProviderRegistrySettings;
-  installedProviderIds: string[];
+  installedProviders: RemoteProviderConfig[];
+  updateInfo: Record<string, UpdateInfo>;
+  managementMessage?: string | null;
   onRegistrySettingsChange: (settings: RemoteProviderRegistrySettings) => void;
   onPreviewRegistry: (
     url: string,
@@ -39,6 +43,12 @@ type RemoteProviderSettingsProps = {
     registryUrl: string | null,
     catalogCachedAt: string | null
   ) => Promise<RemoteProviderConfig | null>;
+  onConfigureProvider: (providerId: string) => void;
+  onRemoveProvider: (providerId: string) => void;
+  onApplyUpdate: (providerId: string) => void;
+  onToggleProviderEnabled: (providerId: string, enabled: boolean) => void;
+  onCheckUpdates: () => void;
+  checkingUpdates: boolean;
   onMigrateSource: (
     url: string,
     proxyUrl: string | null
@@ -98,10 +108,18 @@ function sourceFingerprint(sources: RemoteProviderRegistrySource[]): string {
 export function RemoteProviderSettings({
   view,
   registrySettings,
-  installedProviderIds,
+  installedProviders,
+  updateInfo,
+  managementMessage,
   onRegistrySettingsChange,
   onPreviewRegistry,
   onInstallManifest,
+  onConfigureProvider,
+  onRemoveProvider,
+  onApplyUpdate,
+  onToggleProviderEnabled,
+  onCheckUpdates,
+  checkingUpdates,
   onMigrateSource,
   onOpenGuide,
   onBackToSettings,
@@ -117,6 +135,10 @@ export function RemoteProviderSettings({
     (source) => source.enabled && source.url.trim()
   );
   const defaultInstallSource = enabledSources[0] ?? sources[0];
+  const defaultInstallProxy = defaultInstallSource ? sourceProxy(defaultInstallSource) : null;
+  const defaultInstallAutoUpdate = defaultInstallSource
+    ? sourceAutoUpdate(defaultInstallSource)
+    : true;
   const [catalog, setCatalog] = useState<SourceCatalogEntry[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogMessage, setCatalogMessage] = useState<string | null>(null);
@@ -128,8 +150,13 @@ export function RemoteProviderSettings({
   const [pendingMigration, setPendingMigration] = useState<RemoteProviderRegistrySource | null>(null);
   const [migratingSourceId, setMigratingSourceId] = useState<string | null>(null);
   const [installMessage, setInstallMessage] = useState<string | null>(null);
+  const [accountError, setAccountError] = useState<{
+    providerId: string;
+    message: string;
+  } | null>(null);
   const catalogRequestId = useRef(0);
   const catalogSourceFingerprint = sourceFingerprint(sources);
+  const installBusy = installingKey !== null || directInstallLoading;
 
   function persistSources(nextSources: RemoteProviderRegistrySource[]) {
     const primary = nextSources[0];
@@ -316,12 +343,18 @@ export function RemoteProviderSettings({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, catalogSourceFingerprint]);
 
-  async function installFromCatalog(entry: SourceCatalogEntry) {
+  // The registry preview's counts are from the time of that request. Use the
+  // current config so the catalog updates when an instance is removed here.
+  function countInstalledAccounts(entry: SourceCatalogEntry) {
+    return installedProviders.filter(
+      (provider) => provider.id === entry.id || provider.manifestUrl === entry.providerUrl
+    ).length;
+  }
+
+  async function installFromCatalog(entry: SourceCatalogEntry, installedCount: number) {
     setInstallMessage(null);
+    setAccountError(null);
     setInstallingKey(`${entry.sourceId}:${entry.id}`);
-    const wasInstalled =
-      (entry.installedCount ?? (entry.installed ? 1 : 0)) > 0 ||
-      installedProviderIds.includes(entry.id);
     try {
       const installed = await onInstallManifest(
         entry.providerUrl,
@@ -334,27 +367,39 @@ export function RemoteProviderSettings({
       if (!installed) {
         return;
       }
-      setCatalog((current) =>
-        current.map((item) =>
-          item.sourceId === entry.sourceId && item.providerUrl === entry.providerUrl
-            ? {
-                ...item,
-                installed: true,
-                installedCount:
-                  (item.installedCount ?? (item.installed ? 1 : 0)) + 1
-              }
-            : item
-        )
-      );
       setInstallMessage(
-        wasInstalled
+        installedCount > 0
           ? t.remoteProviders.accountAdded
           : t.remoteProviders.providerInstalled
       );
     } catch (error) {
-      setInstallMessage(
-        error instanceof Error ? error.message : t.remoteProviders.installProviderFailed
+      setInstallMessage(mutationMessage(error, t.remoteProviders.installProviderFailed));
+    } finally {
+      setInstallingKey(null);
+    }
+  }
+
+  async function addAccountForInstalled(
+    provider: RemoteProviderConfig,
+    catalogEntry: SourceCatalogEntry | undefined
+  ) {
+    setInstallMessage(null);
+    setAccountError(null);
+    setInstallingKey(`installed:${provider.id}`);
+    try {
+      await onInstallManifest(
+        provider.manifestUrl,
+        catalogEntry?.checksum ?? null,
+        catalogEntry ? catalogEntry.sourceProxyUrl : defaultInstallProxy,
+        catalogEntry ? catalogEntry.sourceAutoUpdate : defaultInstallAutoUpdate,
+        catalogEntry?.sourceRegistryUrl ?? null,
+        catalogEntry?.sourceCachedAt ?? null
       );
+    } catch (error) {
+      setAccountError({
+        providerId: provider.id,
+        message: mutationMessage(error, t.remoteProviders.installProviderFailed)
+      });
     } finally {
       setInstallingKey(null);
     }
@@ -367,13 +412,14 @@ export function RemoteProviderSettings({
     }
 
     setInstallMessage(null);
+    setAccountError(null);
     setDirectInstallLoading(true);
     try {
       const installed = await onInstallManifest(
         trimmedUrl,
         manifestChecksum.trim() || null,
-        defaultInstallSource ? sourceProxy(defaultInstallSource) : null,
-        defaultInstallSource ? sourceAutoUpdate(defaultInstallSource) : true,
+        defaultInstallProxy,
+        defaultInstallAutoUpdate,
         null,
         null
       );
@@ -385,9 +431,7 @@ export function RemoteProviderSettings({
       setInstallMessage(t.remoteProviders.providerInstalled);
       await loadCatalog();
     } catch (error) {
-      setInstallMessage(
-        error instanceof Error ? error.message : t.remoteProviders.installProviderFailed
-      );
+      setInstallMessage(mutationMessage(error, t.remoteProviders.installProviderFailed));
     } finally {
       setDirectInstallLoading(false);
     }
@@ -639,6 +683,137 @@ export function RemoteProviderSettings({
         {t.remoteProviders.securityNoticeBody}
       </div>
 
+      <section
+        className="remote-provider-source"
+        aria-labelledby="installed-providers-title"
+        data-testid="installed-providers-section"
+      >
+        <div className="settings-section-title">
+          <h3 id="installed-providers-title">{t.remoteProviders.installedProviders}</h3>
+          <div className="settings-section-actions">
+            <span>{t.remoteProviders.installedCount(installedProviders.length)}</span>
+            {installedProviders.length > 0 ? (
+              <button
+                type="button"
+                className="button-secondary button-compact"
+                data-testid="installed-providers-check-updates"
+                disabled={checkingUpdates}
+                onClick={onCheckUpdates}
+              >
+                {checkingUpdates
+                  ? t.remoteProviders.checkingUpdates
+                  : t.remoteProviders.checkUpdates}
+              </button>
+            ) : null}
+          </div>
+        </div>
+        {managementMessage ? (
+          <div className="settings-message" role="status">{managementMessage}</div>
+        ) : null}
+        {installedProviders.length === 0 ? (
+          <p className="settings-empty">{t.remoteProviders.noRemoteProvidersInstalled}</p>
+        ) : (
+          <ul className="remote-provider-list provider-catalog-list">
+            {installedProviders.map((provider) => {
+              const setupState = provider.setupState ?? "ready";
+              const catalogEntry = catalog.find(
+                (entry) => entry.providerUrl === provider.manifestUrl && !entry.error
+              );
+              const addingAccount = installingKey === `installed:${provider.id}`;
+              const sourceLabel = catalogEntry
+                ? t.remoteProviders.installedSourceCatalog
+                : /^https?:\/\//.test(provider.manifestUrl.trim())
+                  ? t.remoteProviders.installedSourceUrl
+                  : t.remoteProviders.installedSourceLocal;
+
+              return (
+                <li
+                  className="remote-provider-item"
+                  key={provider.id}
+                  data-testid={`installed-provider-${provider.id}`}
+                >
+                  <div className="remote-provider-summary remote-provider-summary--installed">
+                    <div className="remote-provider-identity">
+                      <strong title={provider.name}>{provider.name}</strong>
+                      <span>{provider.id}</span>
+                      <div className="remote-provider-badges">
+                        {provider.version ? <span>{provider.version}</span> : null}
+                        <span>{sourceLabel}</span>
+                        <span>
+                          {setupState === "pending"
+                            ? t.providerSetup.statePending
+                            : setupState === "unverified"
+                              ? t.providerSetup.stateUnverified
+                              : t.providerSetup.stateReady}
+                        </span>
+                      </div>
+                    </div>
+                    <label className="checkbox-row settings-toggle-row">
+                      <input
+                        type="checkbox"
+                        data-testid={`installed-provider-enabled-${provider.id}`}
+                        aria-label={`${t.remoteProviders.sourceEnabled} · ${provider.name}`}
+                        checked={provider.enabled}
+                        onChange={(event) =>
+                          onToggleProviderEnabled(provider.id, event.currentTarget.checked)
+                        }
+                      />
+                      {t.remoteProviders.sourceEnabled}
+                    </label>
+                  </div>
+                  <div className="remote-provider-actions">
+                    <button
+                      type="button"
+                      className="button-secondary button-compact"
+                      data-testid={`installed-provider-setup-${provider.id}`}
+                      onClick={() => onConfigureProvider(provider.id)}
+                    >
+                      {setupState === "pending"
+                        ? t.providerSetup.completeSetup
+                        : setupState === "unverified"
+                          ? t.providerSetup.testConfiguration
+                          : t.providerSetup.configure}
+                    </button>
+                    <button
+                      type="button"
+                      className="button-secondary button-compact"
+                      data-testid={`installed-provider-add-account-${provider.id}`}
+                      disabled={installBusy}
+                      onClick={() => void addAccountForInstalled(provider, catalogEntry)}
+                    >
+                      {addingAccount
+                        ? t.remoteProviders.addingAccount
+                        : t.remoteProviders.addAccount}
+                    </button>
+                    {updateInfo[provider.id]?.available ? (
+                      <button
+                        type="button"
+                        className="button-secondary button-compact"
+                        data-testid={`installed-provider-apply-update-${provider.id}`}
+                        onClick={() => onApplyUpdate(provider.id)}
+                      >
+                        {t.remoteProviders.applyUpdate}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="button-secondary button-compact"
+                      data-testid={`installed-provider-remove-${provider.id}`}
+                      onClick={() => onRemoveProvider(provider.id)}
+                    >
+                      {t.settings.remove}
+                    </button>
+                  </div>
+                  {accountError?.providerId === provider.id ? (
+                    <div className="settings-message" role="alert">{accountError.message}</div>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
       <section className="remote-provider-source">
         <div className="settings-section-title">
           <h3>{t.remoteProviders.recommendedProviders}</h3>
@@ -684,13 +859,10 @@ export function RemoteProviderSettings({
 
         <ul className="remote-provider-list provider-catalog-list">
           {catalog.map((entry) => {
-            const installedCount =
-              entry.installedCount ??
-              (entry.installed || installedProviderIds.includes(entry.id) ? 1 : 0);
+            const installedCount = countInstalledAccounts(entry);
             const isInstalled = installedCount > 0;
             const installKey = `${entry.sourceId}:${entry.id}`;
-            const disabled =
-              Boolean(entry.error) || installingKey === installKey;
+            const disabled = Boolean(entry.error) || installBusy;
 
             return (
               <li className="remote-provider-item" key={`${entry.sourceId}:${entry.providerUrl}`}>
@@ -712,7 +884,7 @@ export function RemoteProviderSettings({
                     type="button"
                     className="button-secondary button-compact"
                     disabled={disabled}
-                    onClick={() => void installFromCatalog(entry)}
+                    onClick={() => void installFromCatalog(entry, installedCount)}
                   >
                     {installingKey === installKey
                       ? isInstalled
@@ -761,7 +933,7 @@ export function RemoteProviderSettings({
             type="button"
             className="button-secondary"
             onClick={() => void installDirectManifest()}
-            disabled={directInstallLoading || !manifestUrl.trim()}
+            disabled={installBusy || !manifestUrl.trim()}
             data-testid="install-remote-provider-manifest"
           >
             {directInstallLoading

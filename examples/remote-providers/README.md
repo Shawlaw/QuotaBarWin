@@ -15,7 +15,7 @@ English version: [`README.en.md`](README.en.md).
 
 `manifest.example.json` 是独立的最小 manifest 模板，创建新提供方时可以复制后修改。使用 `builtin-js` 时必须保留 schema 2 和 `minAppVersion`，否则新提供方会被拒绝；这能让旧版应用在下载新脚本前安全停止更新。
 
-`registry.json` 是列出所有示例提供方的注册表。在 QuotaBarWin 中打开 **设置 → 提供方 → 远程安装源**，把它的 URL 或本地路径填入 **注册表 URL**，点击 **安装注册表** 即可一次安装这些示例。
+`registry.json` 是列出所有示例提供方的注册表。在 QuotaBarWin 中打开 **设置 → 提供方 → 添加提供方**，点击 **管理来源**，用 **添加来源** 加入它的 URL 或本地路径并保存。回到添加提供方页后，就可以逐个安装这些示例。
 
 本仓库托管的示例 registry URL：
 
@@ -40,9 +40,9 @@ https://raw.githubusercontent.com/Shawlaw/QuotaBarWin/main/examples/remote-provi
 ## 使用方式
 
 1. 将整个 `remote-providers/` 目录上传到静态托管服务，例如 GitHub Raw。
-2. 在 QuotaBarWin 中打开 **设置 → 提供方 → 远程安装源**。
-3. 将 `registry.json` 的 raw URL 填入 **注册表 URL**，点击 **安装注册表**。
-4. 检查安装结果摘要。
+2. 在 QuotaBarWin 中打开 **设置 → 提供方 → 添加提供方**，点击 **管理来源**。
+3. 点击 **添加来源**，将 `registry.json` 的 raw URL 或本地路径填入 **Registry URL 或本地路径**，保存后会自动回到添加提供方页。
+4. 在推荐目录中点击所需示例的 **安装**。
 
 Manifest 格式和输出协议见 [`docs/remote-provider-guide.md`](../../docs/remote-provider-guide.md)。
 

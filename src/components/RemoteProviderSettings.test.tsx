@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import type { ComponentProps, ReactElement } from "react";
 import { RemoteProviderSettings } from "./RemoteProviderSettings";
@@ -78,10 +78,17 @@ function renderRemoteProviderSettings(
   const mergedProps: ComponentProps<typeof RemoteProviderSettings> = {
     view: "add",
     registrySettings,
-    installedProviderIds: [],
+    installedProviders: [],
+    updateInfo: {},
     onRegistrySettingsChange: vi.fn(),
     onPreviewRegistry: vi.fn(async () => catalogResult()),
     onInstallManifest: vi.fn(async () => installedProvider),
+    onConfigureProvider: vi.fn(),
+    onRemoveProvider: vi.fn(),
+    onApplyUpdate: vi.fn(),
+    onToggleProviderEnabled: vi.fn(),
+    onCheckUpdates: vi.fn(),
+    checkingUpdates: false,
     onMigrateSource: vi.fn(async () => migratedSource),
     onOpenGuide: vi.fn(async () => undefined),
     onBackToSettings: vi.fn(),
@@ -139,14 +146,15 @@ describe("RemoteProviderSettings", () => {
     expect(await screen.findByText("Provider installed")).toBeInTheDocument();
   });
 
-  test("catalog_installed_provider_can_add_another_account", async () => {
-    const onInstallManifest = vi.fn(async () => ({
+  test("catalog_add_account_count_tracks_current_instances", async () => {
+    const secondAccount = {
       ...installedProvider,
       id: "kimi-coding-2",
       name: "Kimi Coding 2"
-    }));
-    renderRemoteProviderSettings({
-      onInstallManifest,
+    };
+    const { props, rerender } = renderRemoteProviderSettings({
+      installedProviders: [installedProvider],
+      onInstallManifest: vi.fn(async () => secondAccount),
       onPreviewRegistry: vi.fn(async () =>
         catalogResult([
           {
@@ -158,12 +166,12 @@ describe("RemoteProviderSettings", () => {
       )
     });
 
-    await screen.findByText("Kimi Coding");
-    expect(screen.getByText("1 account")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Add account" }));
+    const catalogRow = within((await screen.findByText("Kimi usage")).closest("li")!);
+    expect(catalogRow.getByText("1 account")).toBeInTheDocument();
+    fireEvent.click(catalogRow.getByRole("button", { name: "Add account" }));
 
     await waitFor(() =>
-      expect(onInstallManifest).toHaveBeenCalledWith(
+      expect(props.onInstallManifest).toHaveBeenCalledWith(
         "https://example.com/kimi/provider.json",
         "sha256:manifest",
         null,
@@ -173,7 +181,12 @@ describe("RemoteProviderSettings", () => {
       )
     );
     expect(await screen.findByText("Account added")).toBeInTheDocument();
-    expect(screen.getByText("2 accounts")).toBeInTheDocument();
+    rerender(<RemoteProviderSettings {...props} installedProviders={[installedProvider, secondAccount]} />);
+    expect(catalogRow.getByText("2 accounts")).toBeInTheDocument();
+
+    rerender(<RemoteProviderSettings {...props} installedProviders={[]} />);
+    expect(catalogRow.getByRole("button", { name: "Install" })).toBeInTheDocument();
+    expect(props.onPreviewRegistry).toHaveBeenCalledTimes(1);
   });
 
   test("custom_manifest_install_calls_handler", async () => {
@@ -411,10 +424,17 @@ describe("RemoteProviderSettings", () => {
             ...initialSettings,
             providerProxyUrl: "socks5h://127.0.0.1:10818"
           }}
-          installedProviderIds={[]}
+          installedProviders={[]}
+          updateInfo={{}}
           onRegistrySettingsChange={vi.fn()}
           onPreviewRegistry={onPreviewRegistry}
           onInstallManifest={vi.fn(async () => installedProvider)}
+          onConfigureProvider={vi.fn()}
+          onRemoveProvider={vi.fn()}
+          onApplyUpdate={vi.fn()}
+          onToggleProviderEnabled={vi.fn()}
+          onCheckUpdates={vi.fn()}
+          checkingUpdates={false}
           onMigrateSource={vi.fn(async () => migratedSource)}
           onOpenGuide={vi.fn(async () => undefined)}
           onBackToSettings={vi.fn()}
@@ -431,5 +451,204 @@ describe("RemoteProviderSettings", () => {
     rejectInitialLoad(new Error("Network error: stale request"));
     await waitFor(() => expect(screen.getByText("Fresh Catalog")).toBeInTheDocument());
     expect(screen.queryByText(/stale request/)).not.toBeInTheDocument();
+  });
+
+  test("add_page_lists_installed_providers_with_source_and_setup_badges", async () => {
+    const customProvider: RemoteProviderConfig = {
+      ...installedProvider,
+      id: "local-custom",
+      name: "Local Custom",
+      version: "0.9.0",
+      manifestUrl: "D:\\Providers\\provider.json",
+      sourceUrl: "D:\\Providers\\provider.cjs"
+    };
+    renderRemoteProviderSettings({
+      installedProviders: [installedProvider, customProvider]
+    });
+
+    const catalogRow = await screen.findByTestId("installed-provider-kimi-coding");
+    await waitFor(() =>
+      expect(within(catalogRow).getByText("Available in catalog")).toBeInTheDocument()
+    );
+    expect(within(catalogRow).getByText("Kimi Coding")).toBeInTheDocument();
+    expect(within(catalogRow).getByText("kimi-coding")).toBeInTheDocument();
+    expect(within(catalogRow).getByText("1.0.0")).toBeInTheDocument();
+    expect(within(catalogRow).getByText("Ready")).toBeInTheDocument();
+
+    const customRow = screen.getByTestId("installed-provider-local-custom");
+    expect(within(customRow).getByText("Local Custom")).toBeInTheDocument();
+    expect(within(customRow).getByText("local-custom")).toBeInTheDocument();
+    expect(within(customRow).getByText("0.9.0")).toBeInTheDocument();
+    expect(within(customRow).getByText("Local manifest")).toBeInTheDocument();
+    expect(within(customRow).getByText("Ready")).toBeInTheDocument();
+  });
+
+  test("installed_provider_configure_and_enabled_toggle_work_without_a_catalog", async () => {
+    const onConfigureProvider = vi.fn();
+    const onToggleProviderEnabled = vi.fn();
+    renderRemoteProviderSettings({
+      installedProviders: [installedProvider],
+      onPreviewRegistry: vi.fn(async () => { throw new Error("Offline registry"); }),
+      onConfigureProvider,
+      onToggleProviderEnabled
+    });
+    await screen.findByText(/Offline registry/);
+
+    fireEvent.click(screen.getByTestId("installed-provider-setup-kimi-coding"));
+    expect(onConfigureProvider).toHaveBeenCalledWith("kimi-coding");
+
+    const toggle = screen.getByTestId("installed-provider-enabled-kimi-coding");
+    expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+    expect(onToggleProviderEnabled).toHaveBeenCalledWith("kimi-coding", false);
+  });
+
+  test("installed_provider_configure_label_follows_setup_state", async () => {
+    renderRemoteProviderSettings({
+      installedProviders: [
+        { ...installedProvider, id: "pending-provider", setupState: "pending" },
+        { ...installedProvider, id: "unverified-provider", setupState: "unverified" },
+        { ...installedProvider, id: "ready-provider", setupState: "ready" }
+      ],
+      onPreviewRegistry: vi.fn(async () => catalogResult([]))
+    });
+    await screen.findByText("No providers found in this source");
+
+    const pendingRow = await screen.findByTestId("installed-provider-pending-provider");
+    expect(within(pendingRow).getByTestId("installed-provider-setup-pending-provider")).toHaveTextContent(
+      "Complete setup"
+    );
+    const unverifiedRow = screen.getByTestId("installed-provider-unverified-provider");
+    expect(
+      within(unverifiedRow).getByTestId("installed-provider-setup-unverified-provider")
+    ).toHaveTextContent("Test configuration");
+    const readyRow = screen.getByTestId("installed-provider-ready-provider");
+    expect(
+      within(readyRow).getByTestId("installed-provider-setup-ready-provider")
+    ).toHaveTextContent("Configure");
+  });
+
+  test("installed_provider_add_account_reuses_matching_catalog_entry", async () => {
+    const cachedAt = "2026-12-09T00:00:00Z";
+    const onInstallManifest = vi.fn(async () => ({
+      ...installedProvider,
+      id: "kimi-coding-2"
+    }));
+    renderRemoteProviderSettings({
+      installedProviders: [installedProvider],
+      onInstallManifest,
+      onPreviewRegistry: vi.fn(async () => catalogResult(catalog, { fromCache: true, cachedAt }))
+    });
+
+    const row = await screen.findByTestId("installed-provider-kimi-coding");
+    await waitFor(() =>
+      expect(within(row).getByText("Available in catalog")).toBeInTheDocument()
+    );
+    fireEvent.click(screen.getByTestId("installed-provider-add-account-kimi-coding"));
+
+    await waitFor(() =>
+      expect(onInstallManifest).toHaveBeenCalledWith(
+        "https://example.com/kimi/provider.json",
+        "sha256:manifest",
+        null,
+        true,
+        DEFAULT_REMOTE_PROVIDER_REGISTRY_URL,
+        cachedAt
+      )
+    );
+  });
+
+  test("installed_provider_add_account_uses_its_local_manifest_when_catalog_ids_match", async () => {
+    const customProvider: RemoteProviderConfig = {
+      ...installedProvider,
+      name: "Local Custom",
+      manifestUrl: "D:\\Providers\\provider.json",
+      sourceUrl: "D:\\Providers\\provider.cjs"
+    };
+    const onInstallManifest = vi.fn(async () => ({
+      ...customProvider,
+      id: "kimi-coding-2"
+    }));
+    renderRemoteProviderSettings({
+      installedProviders: [customProvider],
+      onInstallManifest
+    });
+
+    await screen.findByText("Kimi Coding");
+    const installedRow = within(screen.getByTestId("installed-provider-kimi-coding"));
+    expect(installedRow.getByText("Local manifest")).toBeInTheDocument();
+    fireEvent.click(installedRow.getByRole("button", { name: "Add account" }));
+
+    await waitFor(() =>
+      expect(onInstallManifest).toHaveBeenCalledWith(
+        "D:\\Providers\\provider.json",
+        null,
+        null,
+        true,
+        null,
+        null
+      )
+    );
+  });
+
+  test("installed_provider_remove_apply_update_and_check_updates", async () => {
+    const onRemoveProvider = vi.fn();
+    const onApplyUpdate = vi.fn();
+    const onCheckUpdates = vi.fn();
+    renderRemoteProviderSettings({
+      installedProviders: [
+        installedProvider,
+        { ...installedProvider, id: "other-provider", name: "Other Provider" }
+      ],
+      updateInfo: {
+        "kimi-coding": {
+          id: "kimi-coding",
+          available: true,
+          newChecksum: "sha256:new"
+        }
+      },
+      onPreviewRegistry: vi.fn(async () => catalogResult([])),
+      onRemoveProvider,
+      onApplyUpdate,
+      onCheckUpdates
+    });
+    await screen.findByText("No providers found in this source");
+
+    expect(
+      screen.queryByTestId("installed-provider-apply-update-other-provider")
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("installed-provider-apply-update-kimi-coding"));
+    expect(onApplyUpdate).toHaveBeenCalledWith("kimi-coding");
+
+    fireEvent.click(screen.getByTestId("installed-provider-remove-kimi-coding"));
+    expect(onRemoveProvider).toHaveBeenCalledWith("kimi-coding");
+
+    fireEvent.click(screen.getByTestId("installed-providers-check-updates"));
+    expect(onCheckUpdates).toHaveBeenCalledTimes(1);
+  });
+
+  test("empty_installed_providers_shows_empty_state_without_check_updates", async () => {
+    renderRemoteProviderSettings({ installedProviders: [] });
+
+    expect(screen.getByTestId("installed-providers-section")).toBeInTheDocument();
+    expect(screen.getByText("Installed providers")).toBeInTheDocument();
+    expect(screen.getByText("0 installed")).toBeInTheDocument();
+    expect(screen.getByText("No remote providers installed")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("installed-providers-check-updates")
+    ).not.toBeInTheDocument();
+    await screen.findByText("Kimi Coding");
+  });
+
+  test("sources_view_does_not_render_installed_providers_section", () => {
+    renderRemoteProviderSettings({
+      view: "sources",
+      installedProviders: [installedProvider]
+    });
+
+    expect(screen.getByTestId("provider-source-page")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("installed-providers-section")
+    ).not.toBeInTheDocument();
   });
 });

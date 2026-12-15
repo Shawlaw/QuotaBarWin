@@ -97,12 +97,14 @@ The QuotaBarWin-maintained Providers currently include these manifests; release 
 
 Release packages already embed the project-maintained Providers: the first launch materializes them into the add-provider catalog, so they are ready to install offline.
 
+The **Installed providers** section at the top of **Add Provider** lists every installed instance, including those installed from a local manifest or manifest URL. Here you can configure Providers, add accounts, check for and apply updates, and remove Providers. Click **Save** after changing an instance’s enabled checkbox.
+
 1. Open **Settings → Providers → Add Provider**, pick the Provider you want, and click **Install** (or **Add account**) to enter its account and credentials.
 2. To add another Provider, or another account for an existing one, open **Settings → Providers → Add Provider** again.
 3. The Add page loads the QuotaBarWin-maintained Provider source by default. If the list is empty, open **Manage Source** and paste the registry URL above. The first load and every explicit **Refresh List** action download the registry, manifests, and provider scripts, then retain the successfully validated content in a local cache.
-4. Later visits prefer the last successfully cached catalog and show its cache time instead of checking for a newer version online. Click **Refresh List** when you want new upstream content. A failed refresh keeps the previous cached list. Catalog installs and **Add account** both prefer this cache, so either action can continue while offline after a successful cache download.
-5. Click **Install** on the Provider you want. The app immediately opens that account's setup form; the new instance stays disabled and is excluded from scheduled refreshes until it is verified.
-6. For multiple accounts on the same Provider, click **Add account** on the already-installed item. Installing a custom manifest URL still fetches it online when clicked and does not use the catalog cache.
+4. Later visits prefer the last successfully cached catalog and show its cache time instead of checking for a newer version online. Click **Refresh List** when you want new upstream content. A failed refresh keeps the previous cached list. Catalog installs and **Add account** on catalog cards both prefer this cache, so either action can continue while offline after a successful cache download.
+5. Click **Install** on the Provider you want. The app opens that account's setup form, and the new instance starts disabled. Click **Done** or go back from setup to see it on the **Add Provider** page.
+6. If you already have a manifest URL or local path, enter it under **Custom install**. When you click **Add account** under **Installed providers**, the app uses the saved manifest address and prefers a catalog cache entry for that same address when available.
 
 ### 4. Configure Credentials
 
@@ -134,11 +136,11 @@ Use **Settings → Advanced → Network proxy → Test proxy** to test the curre
 
 ### 6. Multiple Accounts
 
-For multiple accounts, click **Add account** on the installed Provider. Each new account gets its own Provider instance and managed secret directory, so its API Key cannot overwrite or be shared with another account. Advanced users can keep their own `${secret:...}` / `${env:...}` / `${file:...}` mappings.
+Find the same Provider in the recommended catalog or under **Installed providers** and click **Add account**. Each new account gets its own Provider instance and managed secret directory. Advanced users can keep their own `${secret:...}` / `${env:...}` / `${file:...}` mappings.
 
 ### 7. Save And View
 
-Click **Save and test** in the setup form. On success, click **Done** to return to Overview. A Provider left for later stays in the “Pending setup” state and does not participate in background refreshes. General settings and advanced raw configuration can still be saved with **Save** (or Ctrl+S).
+Click **Save and test** in the setup form. On success, click **Done** to go back. Providers left in **Pending setup** are excluded from background refreshes. Use **Save** (or Ctrl+S) for general settings and advanced raw configuration.
 
 ---
 

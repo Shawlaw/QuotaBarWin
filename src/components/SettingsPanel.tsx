@@ -143,6 +143,15 @@ function moveProvider(config: AppConfig, providerId: string, direction: -1 | 1):
   };
 }
 
+function omitRecordKey<T>(record: Record<string, T>, key: string): Record<string, T> {
+  if (!(key in record)) {
+    return record;
+  }
+  const next = { ...record };
+  delete next[key];
+  return next;
+}
+
 function formatEnvVars(envVars: Record<string, string> | undefined): string {
   return Object.entries(envVars ?? {})
     .map(([name, value]) => `${name}=${value}`)
@@ -287,6 +296,8 @@ export function SettingsPanel({
   const [remoteMessage, setRemoteMessage] = useState<string | null>(null);
   const [isCheckingProviderUpdates, setIsCheckingProviderUpdates] = useState(false);
   const [isApplyingProviderUpdates, setIsApplyingProviderUpdates] = useState(false);
+  const [isInstallingProvider, setIsInstallingProvider] = useState(false);
+  const [isRemovingProvider, setIsRemovingProvider] = useState(false);
   const [appUpdateInfo, setAppUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const [appUpdateMessage, setAppUpdateMessage] = useState<string | null>(null);
   const [isAppUpdateBusy, setIsAppUpdateBusy] = useState(false);
@@ -309,9 +320,11 @@ export function SettingsPanel({
   const [cloneConfirmSource, setCloneConfirmSource] = useState<DevConfigCloneResult | null>(null);
   const [resetConfigConfirmOpen, setResetConfigConfirmOpen] = useState(false);
   const [setupProviderId, setSetupProviderId] = useState<string | null>(null);
+  const [setupReturnView, setSetupReturnView] = useState<"main" | "add">("main");
   const [quotaDataConfirmOpen, setQuotaDataConfirmOpen] = useState(false);
   const [pendingUnsavedAction, setPendingUnsavedAction] = useState<PendingUnsavedAction | null>(null);
   const [providerPendingRemoval, setProviderPendingRemoval] = useState<RemoteProviderConfig | null>(null);
+  const [removalError, setRemovalError] = useState<string | null>(null);
   const [deleteManagedSecrets, setDeleteManagedSecrets] = useState(true);
   // Navigation requests are events. Capture the value observed at mount so a
   // close from a prior settings session cannot be replayed into a newly opened
@@ -358,6 +371,16 @@ export function SettingsPanel({
   const availableUpdateCount = config.providers.filter(
     (provider) => updateInfo[provider.id]?.available
   ).length;
+  // The add/source catalog holds draft edits and starts persisted provider
+  // operations; freeze it while any of them is in flight so a late persisted
+  // config merge cannot overwrite a fresh edit (or vice versa).
+  const providerCatalogBusy =
+    isSaving ||
+    reloadRequired ||
+    isCheckingProviderUpdates ||
+    isApplyingProviderUpdates ||
+    isInstallingProvider ||
+    isRemovingProvider;
 
   useEffect(() => {
     let isMounted = true;
@@ -511,10 +534,17 @@ export function SettingsPanel({
       return action();
     }
 
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       setPendingUnsavedAction({
         action: async () => {
-          resolve(await action());
+          try {
+            resolve(await action());
+          } catch (error) {
+            // The caller awaits this promise to surface failures (for example
+            // an install that rejects after Discard); forward the rejection so
+            // it never strands the outer promise.
+            reject(error);
+          }
         },
         cancel: () => resolve(null),
         variant,
@@ -578,15 +608,22 @@ export function SettingsPanel({
   }
 
   /** Direct navigation for flows that already hold unsaved-changes protection. */
-  function navigateToProviderSetup(providerId: string) {
+  function navigateToProviderSetup(
+    providerId: string,
+    returnView: "main" | "add" = "main"
+  ) {
     setSetupProviderId(providerId);
+    setSetupReturnView(returnView);
     setProviderSettingsView("setup");
   }
 
   /** Protected entry used by provider-row buttons. */
-  function requestOpenProviderSetup(providerId: string) {
+  function requestOpenProviderSetup(
+    providerId: string,
+    returnView: "main" | "add" = "main"
+  ) {
     void runWithUnsavedChangesProtection(async () => {
-      navigateToProviderSetup(providerId);
+      navigateToProviderSetup(providerId, returnView);
     });
   }
 
@@ -678,7 +715,7 @@ export function SettingsPanel({
       );
     } catch (error) {
       setUpdateInfo({});
-      setRemoteMessage(error instanceof Error ? error.message : t.remoteProviders.failedToCheckUpdates);
+      setRemoteMessage(mutationMessage(error, t.remoteProviders.failedToCheckUpdates));
     } finally {
       setIsCheckingProviderUpdates(false);
     }
@@ -699,7 +736,7 @@ export function SettingsPanel({
       await reloadProviderManifest(providerId);
       setRemoteMessage(t.remoteProviders.updateApplied);
     } catch (error) {
-      setRemoteMessage(error instanceof Error ? error.message : t.remoteProviders.failedToApplyUpdate);
+      setRemoteMessage(mutationMessage(error, t.remoteProviders.failedToApplyUpdate));
     } finally {
       setIsApplyingProviderUpdates(false);
     }
@@ -749,25 +786,48 @@ export function SettingsPanel({
     }
   }
 
+  function clearProviderState(providerId: string) {
+    // Drop per-provider transient state so a later reinstall of the same id
+    // cannot inherit an obsolete update result, a cached manifest, an expanded
+    // row, or a stale environment draft.
+    setUpdateInfo((current) => omitRecordKey(current, providerId));
+    setProviderManifests((current) => omitRecordKey(current, providerId));
+    setExpandedProviders((current) => omitRecordKey(current, providerId));
+    setExpandedProviderActions((current) => omitRecordKey(current, providerId));
+    setEnvVarDrafts((current) => omitRecordKey(current, providerId));
+    setShowManagedBindings((current) => omitRecordKey(current, providerId));
+  }
+
   async function handleRemoveProvider(provider: RemoteProviderConfig) {
+    // One removal dialog at a time: ignore reopen requests while a dialog is
+    // already open or the removal it confirmed is still running.
+    if (providerPendingRemoval || isRemovingProvider) {
+      return;
+    }
+    setRemovalError(null);
     setProviderPendingRemoval(provider);
     setDeleteManagedSecrets(true);
   }
 
   async function confirmRemoveProvider() {
     const provider = providerPendingRemoval;
-    if (!provider) {
+    if (!provider || isRemovingProvider) {
       return;
     }
     setRemoteMessage(null);
+    setRemovalError(null);
+    setIsRemovingProvider(true);
     try {
       await removeRemoteProvider(provider.id, deleteManagedSecrets);
       const updated = await getConfig();
       acceptPersistedConfig(updated);
+      clearProviderState(provider.id);
       setRemoteMessage(t.remoteProviders.providerRemoved);
       setProviderPendingRemoval(null);
     } catch (error) {
-      setRemoteMessage(error instanceof Error ? error.message : t.remoteProviders.failedToRemoveProvider);
+      setRemovalError(mutationMessage(error, t.remoteProviders.failedToRemoveProvider));
+    } finally {
+      setIsRemovingProvider(false);
     }
   }
 
@@ -838,18 +898,25 @@ export function SettingsPanel({
     catalogCachedAt: string | null
   ): Promise<RemoteProviderConfig | null> {
     return runWithUnsavedChangesProtection(async () => {
-      const installed = await installRemoteProviderManifest(
-        url,
-        checksum,
-        proxyUrl,
-        autoUpdate,
-        registryUrl,
-        catalogCachedAt
-      );
-      const updated = await getConfig();
-      acceptPersistedConfig(updated);
-      navigateToProviderSetup(installed.id);
-      return installed;
+      // Runs only after any unsaved-changes decision, so the catalog is frozen
+      // for the duration of the persisted install and its config merge.
+      setIsInstallingProvider(true);
+      try {
+        const installed = await installRemoteProviderManifest(
+          url,
+          checksum,
+          proxyUrl,
+          autoUpdate,
+          registryUrl,
+          catalogCachedAt
+        );
+        const updated = await getConfig();
+        acceptPersistedConfig(updated);
+        navigateToProviderSetup(installed.id, "add");
+        return installed;
+      } finally {
+        setIsInstallingProvider(false);
+      }
     });
   }
 
@@ -1335,19 +1402,34 @@ function renderUnsavedChangesDialog() {
               type="checkbox"
               data-testid="remove-managed-secrets"
               checked={deleteManagedSecrets}
+              disabled={isRemovingProvider}
               onChange={(event) => setDeleteManagedSecrets(event.currentTarget.checked)}
             />
             {t.settings.removeManagedSecrets}
           </label>
           <p className="settings-hint">{t.settings.removeManagedSecretsHint}</p>
+          {removalError ? (
+            <div className="field-error" role="alert" data-testid="remove-provider-error">
+              {removalError}
+            </div>
+          ) : null}
           <div className="dialog-actions">
-            <button type="button" className="button-secondary" onClick={() => setProviderPendingRemoval(null)}>
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={isRemovingProvider}
+              onClick={() => {
+                setProviderPendingRemoval(null);
+                setRemovalError(null);
+              }}
+            >
               {t.settings.cancel}
             </button>
             <button
               type="button"
               className="button-danger"
               data-testid="confirm-remove-provider"
+              disabled={isRemovingProvider}
               onClick={() => void confirmRemoveProvider()}
             >
               {t.settings.remove}
@@ -1361,12 +1443,42 @@ function renderUnsavedChangesDialog() {
   if (providerSettingsView === "add" || providerSettingsView === "sources") {
     return (
       <section className="settings-panel" aria-label={t.settings.title} data-testid="settings-page">
-        {/* While a reload is required, installs/migrations must not run. */}
-        <fieldset className="settings-fieldset" disabled={reloadRequired}>
+        {/* Freeze the catalog while a persisted provider operation is in flight
+            (and while a reload is required): installs/migrations must not run,
+            and edits started now would race the resulting config merge. */}
+        <fieldset className="settings-fieldset" disabled={providerCatalogBusy}>
           <RemoteProviderSettings
             view={providerSettingsView}
             registrySettings={remoteProviderRegistrySettings(config)}
-            installedProviderIds={config.providers.map((provider) => provider.id)}
+            installedProviders={config.providers}
+            updateInfo={updateInfo}
+            managementMessage={remoteMessage}
+            onConfigureProvider={(providerId) =>
+              requestOpenProviderSetup(providerId, "add")
+            }
+            onRemoveProvider={(providerId) => {
+              const provider = config.providers.find((item) => item.id === providerId);
+              if (provider) {
+                void runWithUnsavedChangesProtection(() =>
+                  handleRemoveProvider(provider)
+                );
+              }
+            }}
+            onApplyUpdate={(providerId) => {
+              void runWithUnsavedChangesProtection(() =>
+                handleApplyUpdate(providerId)
+              );
+            }}
+            onToggleProviderEnabled={(providerId, enabled) => {
+              const provider = config.providers.find((item) => item.id === providerId);
+              if (provider) {
+                updateRemoteProvider(provider, { enabled });
+              }
+            }}
+            onCheckUpdates={() => {
+              void runWithUnsavedChangesProtection(handleCheckAllUpdates);
+            }}
+            checkingUpdates={isCheckingProviderUpdates}
             onRegistrySettingsChange={(remoteProviderRegistry) =>
               onChange({
                 ...config,
@@ -1396,6 +1508,7 @@ function renderUnsavedChangesDialog() {
         </fieldset>
         {renderSaveBar()}
         {renderUnsavedChangesDialog()}
+        {renderRemoveProviderDialog()}
       </section>
     );
   }
@@ -1405,8 +1518,8 @@ function renderUnsavedChangesDialog() {
       <section className="settings-panel" aria-label={t.settings.title} data-testid="settings-page">
         <ProviderSetupPage
           providerId={setupProviderId}
-          onBack={() => setProviderSettingsView("main")}
-          onComplete={() => setProviderSettingsView("main")}
+          onBack={() => setProviderSettingsView(setupReturnView)}
+          onComplete={() => setProviderSettingsView(setupReturnView)}
           closeRequest={closeRequest}
           onRequestClose={onRequestClose}
           runMutation={onSetupMutation}
