@@ -2,13 +2,13 @@
   "schemaVersion": 1,
   "appId": "com.quotabarwin.app",
   "channel": "stable",
-  "version": "1.12.0",
-  "publishedAt": "2026-12-15T14:26:25.2851389Z",
+  "version": "1.13.0",
+  "publishedAt": "2026-12-17T08:19:35.6262505Z",
   "target": "windows-x64",
   "asset": {
-    "url": "https://github.com/Shawlaw/QuotaBarWin/releases/download/v1.12.0/QuotaBarWin_1.12.0_windows_x64_portable_5698bfb.zip",
-    "sha256": "9ac27c4d2591066079965fba7db4eb477d9b4c11ab5e3a6a388b1c82d443e4c6",
-    "size": 6732731
+    "url": "https://github.com/Shawlaw/QuotaBarWin/releases/download/v1.13.0/QuotaBarWin_1.13.0_windows_x64_portable_a15b230.zip",
+    "sha256": "1a71e17af02c46f4adb17761887b86b6a7488406eda51a18afffd92ca730bd14",
+    "size": 6760950
   },
-  "notesUrl": "https://raw.githubusercontent.com/Shawlaw/QuotaBarWin/main/updates/notes/1.12.0.md"
+  "notesUrl": "https://raw.githubusercontent.com/Shawlaw/QuotaBarWin/main/updates/notes/1.13.0.md"
 }
