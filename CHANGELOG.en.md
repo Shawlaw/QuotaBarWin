@@ -2,6 +2,23 @@
 
 This file records user-visible changes in QuotaBarWin. Simplified Chinese counterpart: [CHANGELOG.md](CHANGELOG.md).
 
+## [1.13.0] - 2026-12-17
+
+### Added
+
+- Open Add Provider → Manage Sources to add, test, enable, disable, or remove multiple sources. Search for providers or filter them by source.<!-- f445972 -->
+- Disabling or removing a source keeps accounts, credentials, and scripts intact. Restore the original source or link accounts to another one after reviewing both sources, versions, permissions, and affected accounts.
+
+### Changed
+
+- Installed providers now groups accounts by source and manifest address. Renaming an account leaves the provider name unchanged. Add accounts from the group and manage them individually under Settings → Providers.
+- Choose Refresh list and check for updates to refresh catalogs and check accounts in one step. Apply updates to a group or to individual accounts.
+
+### Fixed
+
+- Both the catalog and the installed list now check each account’s saved manifest address, even when another source lists the same provider ID. A failed check for one account no longer blocks the others.
+- Fixed an issue where a pending update could disappear after another check. The app also detects script changes at the same version and skips downgrades.
+
 ## [1.12.0] - 2026-12-15
 
 ### Added

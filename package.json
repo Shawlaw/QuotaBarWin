@@ -1,6 +1,6 @@
 {
   "name": "quotabarwin",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "description": "Windows-only desktop app for monitoring AI usage and quota windows.",
   "private": true,
   "license": "MIT",
