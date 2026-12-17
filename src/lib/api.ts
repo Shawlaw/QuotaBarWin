@@ -24,6 +24,7 @@ import type {
   ProviderSetupDescriptor,
   ProviderSetupTestResult,
   RegistryMigrationResult,
+  RegistryMigrationTarget,
   SaveProviderSetupRequest,
   SaveConfigOutcome,
   TestChannelOutcome,
@@ -452,6 +453,7 @@ export async function openWebhookTemplateGuide(): Promise<void> {
 
 export type UpdateInfo = {
   id: string;
+  error?: string | null;
   available: boolean;
   newChecksum: string | null;
   updateManifestUrl?: string | null;
@@ -677,6 +679,7 @@ export async function installRemoteProviderRegistry(
 export async function migrateRemoteProvidersToRegistry(
   url: string,
   proxyUrl: string | null,
+  targets: RegistryMigrationTarget[],
 ): Promise<RegistryMigrationResult> {
   if (!hasTauriInternals()) {
     void url;
@@ -689,6 +692,7 @@ export async function migrateRemoteProvidersToRegistry(
   return invoke<RegistryMigrationResult>("migrate_remote_providers_to_registry", {
     url,
     proxyUrl,
+    targets,
   });
 }
 

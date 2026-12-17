@@ -15,7 +15,7 @@ Each subdirectory contains:
 
 `manifest.example.json` is a standalone, minimal manifest template you can copy when creating your own provider. Keep schema 2 and `minAppVersion` for `builtin-js`; otherwise the new Provider is rejected. This lets older apps stop safely before downloading an incompatible script.
 
-`registry.json` is a provider registry that lists all example providers. In QuotaBarWin, open **Settings → Providers → Add Provider**, click **Manage Source**, add its URL or local path with **Add Source**, and save. The app returns to the Add Provider page, where you can install the examples one by one.
+`registry.json` lists all example providers. With the default source enabled, open **Settings → Providers → Add Provider** to install bundled examples offline. To test your own copy, add a source as described below.
 
 ## Providers
 
@@ -34,9 +34,9 @@ The top-level README is only an index. Each provider directory's `api.md` record
 ## Usage
 
 1. Upload the whole `remote-providers/` directory to a static host (e.g., GitHub Raw).
-2. In QuotaBarWin, open **Settings → Providers → Add Provider** and click **Manage Source**.
-3. Click **Add Source**, paste the raw URL of `registry.json` or a local path into **Registry URL or local path**, and save to return to the Add Provider page.
-4. Click **Install** on the examples you want in the recommended catalog.
+2. In QuotaBarWin, open **Settings → Providers → Add Provider** and click **Manage Sources**.
+3. Click **Add Source**, enter the raw URL or local path of `registry.json`, test the source, and save.
+4. Return to Add Provider, filter by source, verify the manifest address, and click **Install**. Choose **Add account** to reuse a manifest. Use distinct manifest addresses to test different implementations with the same ID.
 
 For this repository, the hosted example registry URL is:
 
@@ -87,8 +87,8 @@ sha256sum provider.js
 
 Then set `checksums.source` to `sha256:<hex>`.
 
-If you edit `provider.json` itself, including display metadata such as `version`,
-also recompute that manifest checksum and update `registry.json`.
+After editing `provider.json`, recompute its manifest checksum and update `registry.json`.
+For manifest-only changes, raise `version` so installed accounts detect the update even when the script checksum stays the same. Update checks still require `checksums.source`.
 
 After changing an example provider, run `npm run providers:bundle` to regenerate
 the embedded bundle (`src-tauri/src/provider_bundle.json`).

@@ -224,9 +224,10 @@ pub struct UpdateInfo {
     pub id: String,
     pub available: bool,
     pub new_checksum: Option<String>,
-    /// The manifest selected by an enabled registry source for this specific
-    /// update check. It is intentionally absent for legacy direct-manifest
-    /// checks, where the installed manifest URL remains the update target.
+    /// The account's saved manifest URL that this update check was performed
+    /// against. `apply_remote_update` only accepts this exact address as its
+    /// target, so a stale check cannot apply an update after the account was
+    /// rebound to another source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_manifest_url: Option<String>,
     #[serde(default)]
@@ -235,6 +236,12 @@ pub struct UpdateInfo {
     pub new_version: Option<String>,
     #[serde(default)]
     pub checked_at: Option<String>,
+    /// Per-account failure for a batched update check. Successful entries omit
+    /// this field; `check_remote_updates` keeps returning every other account's
+    /// result when one account cannot be checked. Single-account refresh still
+    /// returns the error directly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -564,7 +571,9 @@ fn validate_parameters(parameters: &[ProviderParameter]) -> Result<(), RemotePro
     Ok(())
 }
 
-pub(crate) fn validate_remote_manifest(manifest: &ProviderManifest) -> Result<(), RemoteProviderError> {
+pub(crate) fn validate_remote_manifest(
+    manifest: &ProviderManifest,
+) -> Result<(), RemoteProviderError> {
     validate_manifest(manifest)?;
     if is_builtin_js_runtime(&manifest.runtime)
         && manifest.schema_version != BUILTIN_JS_PROVIDER_MANIFEST_SCHEMA_VERSION
@@ -656,11 +665,6 @@ fn fetch_text(
     Err(RemoteProviderError::Network(format!(
         "unsupported URL or file path: {url}"
     )))
-}
-
-fn is_http_url(url: &str) -> bool {
-    let url = url.trim();
-    url.starts_with("http://") || url.starts_with("https://")
 }
 
 pub fn fetch_manifest_text(
@@ -806,24 +810,48 @@ pub fn compute_checksum(source: &str) -> String {
 }
 
 /// Decides whether a fetched manifest offers an update for an installed
-/// Provider. The source checksum stays authoritative, but a manifest that
-/// only bumps its version (unchanged source) is also an update so the
-/// installed metadata can catch up with the registry.
+/// Provider. The manifest's source checksum is authoritative for content
+/// changes, but version ordering guards against rollbacks: a manifest that
+/// advertises a strictly older version is never offered, even when its script
+/// checksum differs, so check and apply both refuse accidental downgrades. A
+/// manifest that only bumps its version (unchanged source) is still an update
+/// so the installed metadata can catch up with the registry.
 pub fn update_is_available(
     new_checksum: Option<&str>,
     trusted_checksum: Option<&str>,
     current_version: Option<&str>,
     new_version: Option<&str>,
 ) -> bool {
-    let checksum_changed = match (new_checksum, trusted_checksum) {
-        (Some(new), Some(trusted)) => new != trusted,
-        (Some(_), None) => true,
-        (None, _) => false,
+    // Without a source checksum the update cannot be verified or applied, so a
+    // version bump alone must not advertise one. A manifest checksum (the
+    // registry entry's checksum of provider.json) is never used here: this is
+    // always the script checksum from `manifest.checksums.source`.
+    let Some(new_checksum) = new_checksum
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return false;
     };
-    if checksum_changed {
-        return true;
+    let trusted_checksum = trusted_checksum
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let checksum_changed = match trusted_checksum {
+        Some(trusted) => new_checksum != trusted,
+        None => true,
+    };
+    if let (Some(new_parts), Some(current_parts)) = (
+        new_version.and_then(parse_version_components),
+        current_version.and_then(parse_version_components),
+    ) {
+        return match compare_version_components(&new_parts, &current_parts) {
+            std::cmp::Ordering::Less => false,
+            std::cmp::Ordering::Greater => true,
+            std::cmp::Ordering::Equal => checksum_changed,
+        };
     }
-    version_is_newer(new_version, current_version)
+    // Versions that do not parse as dotted numerals fall back to the
+    // checksum-only decision instead of forcing or masking an update.
+    checksum_changed
 }
 
 fn parse_version_components(version: &str) -> Option<Vec<u64>> {
@@ -841,26 +869,16 @@ fn parse_version_components(version: &str) -> Option<Vec<u64>> {
     Some(components)
 }
 
-fn version_is_newer(new_version: Option<&str>, current_version: Option<&str>) -> bool {
-    let (Some(new_version), Some(current_version)) = (new_version, current_version) else {
-        return false;
-    };
-    // Versions that do not parse as dotted numerals fall back to the
-    // checksum-only decision instead of forcing or masking an update.
-    let (Some(new_parts), Some(current_parts)) = (
-        parse_version_components(new_version),
-        parse_version_components(current_version),
-    ) else {
-        return false;
-    };
+fn compare_version_components(new_parts: &[u64], current_parts: &[u64]) -> std::cmp::Ordering {
     for index in 0..new_parts.len().max(current_parts.len()) {
         let new_part = new_parts.get(index).copied().unwrap_or(0);
         let current_part = current_parts.get(index).copied().unwrap_or(0);
-        if new_part != current_part {
-            return new_part > current_part;
+        match new_part.cmp(&current_part) {
+            std::cmp::Ordering::Equal => continue,
+            ordering => return ordering,
         }
     }
-    false
+    std::cmp::Ordering::Equal
 }
 
 pub fn verify_checksum(source: &str, expected: &str) -> Result<(), RemoteProviderError> {
@@ -1098,118 +1116,84 @@ pub fn ensure_runtime_resolved(
     resolve_runtime(runtime)
 }
 
+/// Test-only convenience wrapper: production update checks fetch the manifest
+/// through `check_remote_updates` so a registry-bound manifest checksum can be
+/// verified before `evaluate_update` decides availability.
+#[cfg(test)]
 pub fn check_update(
     provider_dir: &Path,
     manifest_url: &str,
     per_provider_proxy: Option<&str>,
     global_proxy: Option<&ProxyConfig>,
     trusted_checksum: Option<&str>,
+    installed_version: Option<&str>,
     timeout: Duration,
 ) -> Result<UpdateInfo, RemoteProviderError> {
-    let meta_path = provider_dir.join(".meta.json");
-    let existing_meta: Option<RemoteProviderMeta> = if meta_path.exists() {
-        let contents = fs::read_to_string(&meta_path)?;
-        serde_json::from_str(&contents)
-            .map_err(|error| RemoteProviderError::InvalidManifest(error.to_string()))?
-    } else {
-        None
-    };
+    // A previous check's ETag can describe an unapplied update. Always compare
+    // the small manifest against the installed instance, even on repeated checks.
+    let manifest = fetch_manifest(manifest_url, per_provider_proxy, global_proxy, timeout)?;
+    evaluate_update(provider_dir, &manifest, trusted_checksum, installed_version)
+}
 
-    let (text, new_etag) = if is_http_url(manifest_url) {
-        let client = build_http_client(per_provider_proxy, global_proxy, timeout)
-            .map_err(RemoteProviderError::Network)?;
-        let mut request = client.get(manifest_url);
-        if let Some(etag) = existing_meta.as_ref().and_then(|meta| meta.etag.as_ref()) {
-            request = request.header("If-None-Match", etag.clone());
-        }
+/// Legacy accounts can lack a config version. Both check and apply must use
+/// the same active cache in that case, including for metadata-only updates.
+pub(crate) fn installed_provider_version(
+    provider_dir: &Path,
+    configured: Option<&str>,
+) -> Result<Option<String>, RemoteProviderError> {
+    if let Some(version) = configured.filter(|value| !value.trim().is_empty()) {
+        return Ok(Some(version.to_owned()));
+    }
+    Ok(load_cached_meta(provider_dir)?
+        .and_then(|meta| meta.version)
+        .or_else(|| load_cached_manifest(provider_dir).ok()?.version))
+}
 
-        let response = request
-            .send()
-            .map_err(|error| RemoteProviderError::Network(redact_sensitive(&error.to_string())))?;
-        let status = response.status();
-
-        if status.as_u16() == 304 {
-            let checked_at = chrono::Utc::now().to_rfc3339();
-            return Ok(UpdateInfo {
-                id: provider_dir
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_string(),
-                available: false,
-                new_checksum: None,
-                update_manifest_url: None,
-                current_version: existing_meta.as_ref().and_then(|meta| meta.version.clone()),
-                new_version: existing_meta.as_ref().and_then(|meta| meta.version.clone()),
-                checked_at: Some(checked_at),
-            });
-        }
-
-        if !status.is_success() {
-            return Err(RemoteProviderError::Http(status.as_u16()));
-        }
-
-        let new_etag = response
-            .headers()
-            .get("etag")
-            .and_then(|value| value.to_str().ok().map(|s| s.to_string()));
-        let text = response
-            .text()
-            .map_err(|error| RemoteProviderError::Network(error.to_string()))?;
-        (text, new_etag)
-    } else {
-        (
-            fetch_manifest_text(manifest_url, per_provider_proxy, global_proxy, timeout)?,
-            None,
-        )
-    };
-    let manifest: ProviderManifest = serde_json::from_str(&text)
-        .map_err(|error| RemoteProviderError::InvalidManifest(error.to_string()))?;
-    validate_remote_manifest(&manifest)?;
-
+/// Evaluates an already fetched manifest against the installed instance.
+///
+/// Callers that verify a registry-provided checksum of the manifest text use
+/// this after their own manifest-integrity check; `check_update` fetches the
+/// manifest first. The decision itself only compares the manifest's source
+/// checksum with the installed `trusted_checksum` and the manifest versions.
+pub fn evaluate_update(
+    provider_dir: &Path,
+    manifest: &ProviderManifest,
+    trusted_checksum: Option<&str>,
+    installed_version: Option<&str>,
+) -> Result<UpdateInfo, RemoteProviderError> {
+    let cache_root = crate::provider_cache_generation::resolve_cache_root(provider_dir)
+        .map_err(RemoteProviderError::Io)?;
+    let current_version = installed_provider_version(&cache_root, installed_version)?;
     let new_checksum = manifest.checksums.source.clone();
     let checked_at = chrono::Utc::now().to_rfc3339();
-    let source_url = resolve_source_url(manifest_url, &manifest.entry);
-    let mut meta = existing_meta.unwrap_or_else(|| RemoteProviderMeta {
-        etag: None,
-        last_check_at: None,
-        checksum: trusted_checksum.map(|value| value.to_string()),
-        version: None,
-        installed_at: None,
-        updated_at: None,
-        source_url: source_url.clone(),
-        resolved_runtime: None,
-    });
-    let current_version = meta.version.clone();
     let available = update_is_available(
         new_checksum.as_deref(),
         trusted_checksum,
         current_version.as_deref(),
         manifest.version.as_deref(),
     );
-    meta.etag = new_etag;
-    meta.last_check_at = Some(checked_at.clone());
-    meta.source_url = source_url;
-    if !available && new_checksum.as_deref() == trusted_checksum {
-        meta.version = manifest.version.clone();
+    // Only legacy caches support in-place metadata refresh. Generations and
+    // their rollback files stay untouched until an update is explicitly applied.
+    if cache_root == provider_dir
+        && !available
+        && manifest.version == current_version
+        && new_checksum.as_deref() == trusted_checksum
+    {
         let manifest_path = provider_dir.join("provider.json");
-        let manifest_json = serde_json::to_string_pretty(&manifest)
+        let manifest_json = serde_json::to_string_pretty(manifest)
             .map_err(|error| RemoteProviderError::Io(error.to_string()))?;
         fs::write(manifest_path, manifest_json)?;
     }
 
-    let meta_json = serde_json::to_string_pretty(&meta)
-        .map_err(|error| RemoteProviderError::Io(error.to_string()))?;
-    fs::write(&meta_path, meta_json)?;
-
     Ok(UpdateInfo {
-        id: manifest.id,
+        id: manifest.id.clone(),
         available,
         new_checksum,
         update_manifest_url: None,
         current_version,
-        new_version: manifest.version,
+        new_version: manifest.version.clone(),
         checked_at: Some(checked_at),
+        error: None,
     })
 }
 
@@ -1685,6 +1669,7 @@ mod tests {
             None,
             None,
             Some(&source_checksum),
+            None,
             Duration::from_secs(1),
         )
         .expect("check local update");
@@ -1696,6 +1681,116 @@ mod tests {
         let cached = load_cached_manifest(&provider_dir).expect("load cached manifest");
         assert_eq!(cached.version.as_deref(), Some("1.0.0"));
         assert!(cached.parameters.is_empty());
+    }
+
+    #[test]
+    fn check_update_uses_active_generation_and_preserves_rollback_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let manifest_path = temp.path().join("provider.json");
+        let source = "// source";
+        let source_checksum = compute_checksum(source);
+        let mut new_manifest = manifest_with_parameters(serde_json::json!([])).unwrap();
+        new_manifest.checksums.source = Some(source_checksum.clone());
+        new_manifest.version = Some("1.0.0".to_string());
+        let provider_dir = cache_remote_provider(
+            temp.path(),
+            &new_manifest.id,
+            &manifest_path.to_string_lossy(),
+            &new_manifest,
+            source,
+            None,
+        )
+        .unwrap();
+        // A migrated install keeps its previous version in the root for rollback.
+        crate::provider_cache_generation::migrate_legacy_cache(&provider_dir).unwrap();
+        new_manifest.version = Some("1.0.1".to_string());
+        fs::write(&manifest_path, serde_json::to_vec(&new_manifest).unwrap()).unwrap();
+        cache_remote_provider(
+            temp.path(),
+            &new_manifest.id,
+            &manifest_path.to_string_lossy(),
+            &new_manifest,
+            source,
+            None,
+        )
+        .unwrap();
+        let legacy_meta = fs::read(provider_dir.join(".meta.json")).unwrap();
+        let check = |installed_version: Option<&str>| {
+            check_update(
+                &provider_dir,
+                &manifest_path.to_string_lossy(),
+                None,
+                None,
+                Some(&source_checksum),
+                installed_version,
+                Duration::from_secs(1),
+            )
+            .unwrap()
+        };
+        let current = check(None);
+        assert_eq!(current.current_version.as_deref(), Some("1.0.1"));
+        assert!(!current.available);
+        assert_eq!(
+            fs::read(provider_dir.join(".meta.json")).unwrap(),
+            legacy_meta
+        );
+
+        // Fresh generation-only installs have no root metadata at all.
+        fs::remove_file(provider_dir.join(".meta.json")).unwrap();
+        new_manifest.version = Some("1.0.2".to_string());
+        fs::write(&manifest_path, serde_json::to_vec(&new_manifest).unwrap()).unwrap();
+        assert!(check(None).available);
+        assert!(check(None).available);
+        assert!(!check(Some("1.0.2")).available);
+        assert!(!provider_dir.join(".meta.json").exists());
+        assert_eq!(
+            load_cached_manifest(&provider_dir).unwrap().version,
+            current.current_version
+        );
+    }
+
+    #[test]
+    fn check_update_keeps_an_unapplied_same_version_script_visible_across_http_checks() {
+        let temp = tempfile::tempdir().unwrap();
+        let installed_checksum = compute_checksum("// installed");
+        let mut manifest = manifest_with_parameters(serde_json::json!([])).unwrap();
+        manifest.version = Some("1.0.0".into());
+        manifest.checksums.source = Some(compute_checksum("// replacement"));
+        let body = serde_json::to_string(&manifest).unwrap();
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/provider.json", server.server_addr());
+        let timeout = Duration::from_secs(5);
+        let worker = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let request = server.recv_timeout(timeout).unwrap().unwrap();
+                if request
+                    .headers()
+                    .iter()
+                    .any(|h| h.field.equiv("If-None-Match"))
+                {
+                    request.respond(tiny_http::Response::empty(304)).unwrap();
+                } else {
+                    let response = tiny_http::Response::from_string(body.clone())
+                        .with_header(tiny_http::Header::from_bytes("ETag", "\"new\"").unwrap());
+                    request.respond(response).unwrap();
+                }
+            }
+        });
+        for _ in 0..2 {
+            let update = check_update(
+                temp.path(),
+                &url,
+                None,
+                None,
+                Some(&installed_checksum),
+                Some("1.0.0"),
+                timeout,
+            )
+            .unwrap();
+            assert!(update.available);
+            assert_eq!(update.new_checksum, manifest.checksums.source);
+        }
+        worker.join().unwrap();
     }
 
     #[test]
@@ -1759,6 +1854,7 @@ mod tests {
             None,
             None,
             Some(&source_checksum),
+            None,
             Duration::from_secs(1),
         )
         .expect("check local update");
@@ -1814,10 +1910,73 @@ mod tests {
             Some("abc"),
             Some("9.9.9")
         ));
+        // A newer version is an update even when the script is unchanged.
         assert!(update_is_available(
-            Some("sha256:new"),
+            checksum,
             trusted,
+            Some("1.0.0"),
+            Some("1.1.0")
+        ));
+    }
+
+    #[test]
+    fn update_is_available_requires_a_source_checksum_even_for_version_bumps() {
+        // A version bump without `checksums.source` cannot be verified, and
+        // applying it would always fail; it must not be advertised as an update.
+        assert!(!update_is_available(
+            None,
+            Some("sha256:installed"),
+            Some("1.0.0"),
+            Some("2.0.0")
+        ));
+        assert!(!update_is_available(
+            Some("   "),
+            Some("sha256:installed"),
+            Some("1.0.0"),
+            Some("2.0.0")
+        ));
+        // Whitespace around an otherwise identical checksum is not a change.
+        assert!(!update_is_available(
+            Some(" sha256:identical "),
+            Some("sha256:identical"),
+            Some("1.0.0"),
+            Some("1.0.0")
+        ));
+    }
+
+    #[test]
+    fn update_is_available_refuses_version_downgrades_even_with_a_different_script() {
+        // A stale mirror or rollback offering an older manifest version with a
+        // different script checksum must not be offered or applied.
+        for (current, new) in [
+            (Some("2.0.0"), Some("1.0.0")),
+            (Some("2.0.0"), Some("1.9.9")),
+            (Some("1.2.0"), Some("1.1.9")),
+            (Some("1.10.0"), Some("1.9.0")),
+        ] {
+            assert!(
+                !update_is_available(
+                    Some("sha256:other-script"),
+                    Some("sha256:installed-script"),
+                    current,
+                    new
+                ),
+                "newer manifest {new:?} is a downgrade from {current:?}"
+            );
+        }
+        // Equal versions with a different script remain a content update.
+        assert!(update_is_available(
+            Some("sha256:other-script"),
+            Some("sha256:installed-script"),
             Some("2.0.0"),
+            Some("2.0.0")
+        ));
+        // Without a parseable current version there is no ordering evidence, so
+        // the checksum decision still applies.
+        assert!(update_is_available(
+            Some("sha256:other-script"),
+            Some("sha256:installed-script"),
+            None,
             Some("1.0.0")
         ));
     }
@@ -1873,6 +2032,7 @@ mod tests {
             None,
             None,
             Some(&source_checksum),
+            None,
             Duration::from_secs(1),
         );
         assert!(matches!(

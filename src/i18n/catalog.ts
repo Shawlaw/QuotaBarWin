@@ -329,7 +329,6 @@ export type I18nCatalog = {
     customInstall: string;
     securityNoticeLead: string;
     securityNoticeBody: string;
-    sourceSummary: string;
     sourceSettings: string;
     projectMaintainedSource: string;
     customSource: string;
@@ -338,21 +337,18 @@ export type I18nCatalog = {
     sourceEnabled: string;
     addSource: string;
     removeSource: string;
-    migrateSource: string;
-    migratingSource: string;
-    migrateSourceConfirm: (sourceName: string) => string;
-    migrateSourceConfirmTitle: string;
-    migrateSourceResult: (migrated: number, skipped: number, failed: number) => string;
     failedToMigrateSource: string;
     enabledSourcesCount: (count: number) => string;
     sourceLoadError: (sourceName: string, message: string) => string;
     sourceCacheRefreshError: (sourceName: string, message: string) => string;
     cachedCatalog: (sourceName: string, cachedAt: string) => string;
-    sourceConflict: (providerId: string, sourceNames: string) => string;
     backToSettings: string;
     backToAddProvider: string;
     manageSources: string;
     refreshCatalog: string;
+    refreshAndCheck: string;
+    accountsWithUpdates: (count: number) => string;
+    upToDate: string;
     installProvider: string;
     addAccount: string;
     addingAccount: string;
@@ -392,6 +388,8 @@ export type I18nCatalog = {
     providerRefreshed: string;
     failedToRefreshProvider: string;
     updatesAvailable: (count: number) => string;
+    updateChecksFailed: (available: number, failed: number) => string;
+    staleUpdateChecks: string;
     allProvidersUpToDate: string;
     failedToCheckUpdates: string;
     updateApplied: string;
@@ -943,13 +941,12 @@ export const en: I18nCatalog = {
   remoteProviders: {
     title: "Remote Sources",
     addTitle: "Add Provider",
-    manageSourcesTitle: "Provider Source",
-    recommendedProviders: "Recommended",
+    manageSourcesTitle: "Provider Sources",
+    recommendedProviders: "Available providers",
     customInstall: "Custom install",
     securityNoticeLead: "Security notice: only install and use Providers you trust.",
     securityNoticeBody:
       "Provider scripts can read the AI credentials configured for them and make network requests.",
-    sourceSummary: "Current source",
     sourceSettings: "Source settings",
     projectMaintainedSource: "Project-maintained source",
     customSource: "Custom source",
@@ -958,13 +955,6 @@ export const en: I18nCatalog = {
     sourceEnabled: "Enabled",
     addSource: "Add Source",
     removeSource: "Remove Source",
-    migrateSource: "Migrate installed Providers",
-    migratingSource: "Migrating...",
-    migrateSourceConfirm: (sourceName) =>
-      `Move matching installed Providers to ${sourceName}? Their account settings stay unchanged, but their manifest and script will be replaced from this source.`,
-    migrateSourceConfirmTitle: "Migrate provider source",
-    migrateSourceResult: (migrated, skipped, failed) =>
-      `Migration complete: ${migrated} migrated, ${skipped} skipped, ${failed} failed.`,
     failedToMigrateSource: "Failed to migrate installed Providers",
     enabledSourcesCount: (count) => `${count} source(s) enabled`,
     sourceLoadError: (sourceName, message) => `${sourceName}: ${message}`,
@@ -974,12 +964,13 @@ export const en: I18nCatalog = {
       cachedAt
         ? `${sourceName}: using local cache from ${cachedAt}`
         : `${sourceName}: using local cache`,
-    sourceConflict: (providerId, sourceNames) =>
-      `Provider id '${providerId}' appears in multiple sources: ${sourceNames}`,
     backToSettings: "Back to Settings",
     backToAddProvider: "Back to Add Provider",
-    manageSources: "Manage Source",
+    manageSources: "Manage Sources",
     refreshCatalog: "Refresh List",
+    refreshAndCheck: "Refresh list and check for updates",
+    accountsWithUpdates: (count) => `Updates for ${count} account${count === 1 ? "" : "s"}`,
+    upToDate: "Up to date",
     installProvider: "Install",
     addAccount: "Add account",
     addingAccount: "Adding account",
@@ -995,7 +986,7 @@ export const en: I18nCatalog = {
     providerInstalled: "Provider installed",
     accountAdded: "Account added",
     installProviderFailed: "Failed to install provider",
-    installedCount: (count) => `${count} installed`,
+    installedCount: (count) => `${count} installed account${count === 1 ? "" : "s"}`,
     installedProviders: "Installed providers",
     installedSourceCatalog: "Available in catalog",
     installedSourceLocal: "Local manifest",
@@ -1019,6 +1010,8 @@ export const en: I18nCatalog = {
     providerRefreshed: "Provider refreshed",
     failedToRefreshProvider: "Failed to refresh provider",
     updatesAvailable: (count) => `${count} update(s) available`,
+    updateChecksFailed: (available, failed) => `${available} update(s) available, ${failed} account check(s) failed`,
+    staleUpdateChecks: "Some accounts have no current result. Check again.",
     allProvidersUpToDate: "All providers are up to date",
     failedToCheckUpdates: "Failed to check updates",
     updateApplied: "Update applied",
@@ -1622,12 +1615,11 @@ export const zhCN: I18nCatalog = {
     title: "远程安装源",
     addTitle: "添加提供方",
     manageSourcesTitle: "提供方来源",
-    recommendedProviders: "推荐",
+    recommendedProviders: "可添加的提供方",
     customInstall: "自定义安装",
     securityNoticeLead: "安全提示：只安装使用可信任的提供方。",
     securityNoticeBody:
       "提供方脚本可以直接读取你配置的各类 AI 鉴权信息，并发起网络通讯。",
-    sourceSummary: "当前来源",
     sourceSettings: "来源设置",
     projectMaintainedSource: "项目维护来源",
     customSource: "自定义来源",
@@ -1636,13 +1628,6 @@ export const zhCN: I18nCatalog = {
     sourceEnabled: "已启用",
     addSource: "添加来源",
     removeSource: "移除来源",
-    migrateSource: "迁移已安装提供方",
-    migratingSource: "正在迁移...",
-    migrateSourceConfirm: (sourceName) =>
-      `将匹配的已安装提供方迁移到“${sourceName}”？会保留账号设置，但将从此来源替换 manifest 与脚本。`,
-    migrateSourceConfirmTitle: "迁移提供方来源",
-    migrateSourceResult: (migrated, skipped, failed) =>
-      `迁移完成：已迁移 ${migrated} 个，跳过 ${skipped} 个，失败 ${failed} 个。`,
     failedToMigrateSource: "迁移已安装提供方失败",
     enabledSourcesCount: (count) => `已启用 ${count} 个来源`,
     sourceLoadError: (sourceName, message) => `${sourceName}：${message}`,
@@ -1650,12 +1635,13 @@ export const zhCN: I18nCatalog = {
       `${sourceName}：重新拉取失败，继续显示之前的缓存。${message}`,
     cachedCatalog: (sourceName, cachedAt) =>
       `${sourceName}：正在使用本地缓存${cachedAt ? `（${cachedAt}）` : ""}`,
-    sourceConflict: (providerId, sourceNames) =>
-      `提供方 id '${providerId}' 同时出现在多个来源：${sourceNames}`,
     backToSettings: "返回设置",
     backToAddProvider: "返回添加提供方",
     manageSources: "管理来源",
     refreshCatalog: "刷新列表",
+    refreshAndCheck: "刷新列表并检查更新",
+    accountsWithUpdates: (count) => `${count} 个账号可更新`,
+    upToDate: "已是最新",
     installProvider: "安装",
     addAccount: "添加账号",
     addingAccount: "正在添加账号",
@@ -1671,7 +1657,7 @@ export const zhCN: I18nCatalog = {
     providerInstalled: "提供方已安装",
     accountAdded: "账号已添加",
     installProviderFailed: "安装提供方失败",
-    installedCount: (count) => `已安装 ${count} 个`,
+    installedCount: (count) => `共 ${count} 个账号`,
     installedProviders: "已安装提供方",
     installedSourceCatalog: "目录可用",
     installedSourceLocal: "本地清单",
@@ -1695,6 +1681,8 @@ export const zhCN: I18nCatalog = {
     providerRefreshed: "提供方已刷新",
     failedToRefreshProvider: "刷新提供方失败",
     updatesAvailable: (count) => `${count} 个更新可用`,
+    updateChecksFailed: (available, failed) => `${available} 个更新可用，${failed} 个账号检查失败`,
+    staleUpdateChecks: "部分账号没有有效的检查结果，请重新检查。",
     allProvidersUpToDate: "所有提供方均为最新",
     failedToCheckUpdates: "检查更新失败",
     updateApplied: "更新已应用",

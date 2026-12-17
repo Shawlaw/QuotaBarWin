@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, vi } from "vitest";
 import { SettingsPanel } from "./SettingsPanel";
 import { I18nProvider } from "../i18n";
+import { DEFAULT_REMOTE_PROVIDER_REGISTRY_URL } from "../lib/defaults";
 import type {
   AppConfig,
   ConfigStorageInfo,
@@ -43,7 +44,7 @@ const apiMocks = vi.hoisted(() => {
         id: "remote-kimi",
         available: true,
         newChecksum: "sha256:new",
-        updateManifestUrl: "https://registry.example.com/kimi/provider.json",
+        updateManifestUrl: "https://example.com/provider.json",
         currentVersion: "1.0.0",
         newVersion: "1.1.0",
         checkedAt: "2026-06-18T09:00:00Z",
@@ -226,10 +227,18 @@ const remoteUpdate: MockRemoteUpdate = {
   id: "remote-kimi",
   available: true,
   newChecksum: "sha256:new",
-  updateManifestUrl: "https://registry.example.com/kimi/provider.json",
+  updateManifestUrl: "https://example.com/provider.json",
   currentVersion: "1.0.0",
   newVersion: "1.1.0",
   checkedAt: "2026-06-18T09:00:00Z",
+};
+
+// A result that points at another manifest address (for example a registry
+// entry that advertises the same Provider id from a different source). Both
+// update entries must ignore it for an account saved against another manifest.
+const crossAddressUpdate: MockRemoteUpdate = {
+  ...remoteUpdate,
+  updateManifestUrl: "https://registry.example.com/kimi/provider.json",
 };
 
 const configStorageInfo: ConfigStorageInfo = {
@@ -254,7 +263,7 @@ function configWithProviders(providers: AppConfig["providers"]): AppConfig {
     language: "system",
     networkProxy: null,
     remoteProviderRegistry: {
-      registryUrl: null,
+      registryUrl: DEFAULT_REMOTE_PROVIDER_REGISTRY_URL,
       providerProxyUrl: null,
       autoUpdate: true,
     },
@@ -556,22 +565,39 @@ test("settings_add_provider_page_installs_catalog_provider", async () => {
   expect(await screen.findByTestId("installed-provider-catalog-kimi")).toBeInTheDocument();
 });
 
-test("add_provider_page_configure_opens_setup_and_back_returns_to_add", async () => {
+test("providers_configure_opens_setup_and_back_returns_to_providers", async () => {
   renderSettings(configWithProviders([remoteProvider]));
 
-  fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
-  expect(await screen.findByTestId("add-provider-page")).toBeInTheDocument();
-  fireEvent.click(await screen.findByTestId("installed-provider-setup-remote-kimi"));
+  // Configuration lives on the first-level Providers page now; the Add page
+  // only installs and groups accounts.
+  expect(screen.getByTestId("providers-settings-section")).toBeInTheDocument();
+  fireEvent.click(await screen.findByTestId("setup-provider-remote-kimi"));
 
   expect(await screen.findByTestId("provider-setup-page")).toBeInTheDocument();
   await screen.findByRole("button", { name: "Back" });
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
 
-  expect(await screen.findByTestId("add-provider-page")).toBeInTheDocument();
+  expect(await screen.findByTestId("providers-settings-section")).toBeInTheDocument();
   expect(screen.queryByTestId("provider-setup-page")).not.toBeInTheDocument();
 });
 
-test("add_provider_page_removes_an_installed_provider_after_confirmation", async () => {
+test("providers_toggles_a_provider_enabled_state_on_the_first_level_page", () => {
+  renderSettings(configWithProviders([remoteProvider]));
+
+  const provider = screen.getByTestId("settings-provider-remote-kimi");
+  const enabled = within(provider).getAllByRole("checkbox")[0];
+  expect(enabled).toBeChecked();
+  expect(apiMocks.state.config?.providers[0].enabled).toBe(true);
+
+  fireEvent.click(enabled);
+  expect(apiMocks.state.config?.providers[0].enabled).toBe(false);
+  expect(screen.getByTestId("fixed-save-bar")).toHaveTextContent("Unsaved changes");
+
+  fireEvent.click(within(provider).getAllByRole("checkbox")[0]);
+  expect(apiMocks.state.config?.providers[0].enabled).toBe(true);
+});
+
+test("providers_removes_an_installed_provider_after_confirmation", async () => {
   apiMocks.removeRemoteProvider.mockClear();
   const catalogProvider: RemoteProviderConfig = {
     ...remoteProvider,
@@ -581,13 +607,9 @@ test("add_provider_page_removes_an_installed_provider_after_confirmation", async
   };
   renderSettings(configWithProviders([catalogProvider]));
 
-  fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
-  expect(await screen.findByTestId("add-provider-page")).toBeInTheDocument();
-  await screen.findByTestId("installed-provider-catalog-kimi");
-  // The catalog's installed count is derived from the live config; removing
-  // the instance must update both the installed list and that count.
-  expect(await screen.findByText("1 account")).toBeInTheDocument();
-  fireEvent.click(screen.getByTestId("installed-provider-remove-catalog-kimi"));
+  expect(screen.getByTestId("settings-provider-catalog-kimi")).toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("more-provider-catalog-kimi"));
+  fireEvent.click(screen.getByTestId("remove-provider-catalog-kimi"));
 
   const dialog = await screen.findByRole("dialog", {
     name: "Remove provider Catalog Kimi?",
@@ -600,13 +622,24 @@ test("add_provider_page_removes_an_installed_provider_after_confirmation", async
     expect(apiMocks.removeRemoteProvider).toHaveBeenCalledWith("catalog-kimi", true),
   );
   await waitFor(() =>
-    expect(screen.queryByTestId("installed-provider-catalog-kimi")).not.toBeInTheDocument(),
+    expect(screen.queryByTestId("settings-provider-catalog-kimi")).not.toBeInTheDocument(),
   );
   expect(screen.getByText("Provider removed")).toBeInTheDocument();
+  expect(
+    screen.getByText("No providers yet. Add one to start monitoring quota."),
+  ).toBeInTheDocument();
+
+  // The Add page is derived from the live config: the removed account leaves
+  // the installed section and the catalog row returns to its install state.
+  fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+  expect(await screen.findByTestId("add-provider-page")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.queryByTestId("installed-provider-catalog-kimi")).not.toBeInTheDocument(),
+  );
   expect(screen.getByText("No remote providers installed")).toBeInTheDocument();
-  await waitFor(() => expect(screen.queryByText("1 account")).not.toBeInTheDocument());
   // With the instance gone, the catalog row falls back to showing its entry id.
   expect(await screen.findByText("catalog-kimi")).toBeInTheDocument();
+  expect(screen.queryByText("1 account")).not.toBeInTheDocument();
 });
 
 test("custom_manifest_install_finishes_setup_back_on_the_add_page", async () => {
@@ -638,39 +671,587 @@ test("custom_manifest_install_finishes_setup_back_on_the_add_page", async () => 
   expect(await screen.findByTestId("installed-provider-catalog-kimi")).toBeInTheDocument();
 });
 
-test("add_provider_page_check_updates_shows_result_and_clears_apply_after_success", async () => {
+const catalogManifestUrl = "https://example.com/catalog-kimi/provider.json";
+
+// Installed cards only settle once the selected manifests have loaded: before
+// that the card falls back to the instance id and the rendered node may be
+// replaced. Wait for the manifest display name, then return the live node.
+async function installedCard(firstId: string): Promise<HTMLElement> {
+  await waitFor(() => {
+    const card = screen.getByTestId(`installed-provider-${firstId}`);
+    expect(card.querySelector("strong")).toHaveTextContent("Remote Kimi");
+  });
+  return screen.getByTestId(`installed-provider-${firstId}`);
+}
+
+test("add_provider_page_aggregates_same_manifest_accounts_into_one_card", async () => {
+  const preview = apiMocks.previewRemoteProviderRegistry;
+  preview.mockClear();
+  apiMocks.checkRemoteUpdates.mockClear();
+  const otherManifestUrl = "D:\\Providers\\other-provider.json";
+  renderSettings(configWithProviders([
+    { ...remoteProvider, name: "Work", manifestUrl: catalogManifestUrl },
+    { ...remoteProvider, id: "remote-kimi-2", name: "Personal", manifestUrl: catalogManifestUrl },
+    { ...remoteProvider, id: "remote-kimi-3", name: "Other", manifestUrl: otherManifestUrl },
+  ]));
+  fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+  const installed = await screen.findByTestId("installed-providers-section");
+  const work = await installedCard("remote-kimi");
+  const other = await installedCard("remote-kimi-3");
+  expect(installed).toContainElement(work);
+  expect(installed).toContainElement(other);
+
+  // Two accounts saved against one manifest collapse into the first account's
+  // card; another saved manifest with the same Provider id stays separate.
+  expect(within(installed).queryByTestId("installed-provider-remote-kimi-2")).toBeNull();
+  expect(within(work).getByText("2 accounts")).toBeVisible();
+  expect(within(other).getByText("1 account")).toBeVisible();
+  expect(within(installed).getByText("3 installed accounts")).toBeVisible();
+
+  // Account names and every per-account control belong to the first-level
+  // Providers page now; the add page card only aggregates the counts.
+  expect(within(installed).queryByText(/Account name/)).toBeNull();
+  expect(within(installed).queryByText("Work")).toBeNull();
+  expect(within(installed).queryByText("Personal")).toBeNull();
+  expect(within(installed).queryByTestId("installed-provider-enabled-remote-kimi")).toBeNull();
+  expect(within(installed).queryByTestId("installed-provider-setup-remote-kimi")).toBeNull();
+  expect(within(installed).queryByTestId("installed-provider-remove-remote-kimi")).toBeNull();
+  expect(within(work).getByTestId("installed-provider-add-account-remote-kimi")).toBeEnabled();
+  expect(within(other).getByTestId("installed-provider-add-account-remote-kimi-3")).toBeEnabled();
+  expect(within(work).queryByTestId("installed-provider-apply-update-remote-kimi")).toBeNull();
+  expect(within(installed).queryByText("Up to date")).toBeNull();
+
+  expect(preview).toHaveBeenCalledWith(DEFAULT_REMOTE_PROVIDER_REGISTRY_URL, null, false);
+  const refresh = screen.getByTestId("installed-providers-check-updates");
+  expect(refresh).toHaveTextContent("Refresh list and check for updates");
+  // Every account in the fixture reports a result; only the first account of
+  // the first manifest has an update.
+  apiMocks.checkRemoteUpdates.mockResolvedValueOnce([
+    { ...remoteUpdate, updateManifestUrl: catalogManifestUrl },
+    {
+      ...remoteUpdate,
+      id: "remote-kimi-2",
+      available: false,
+      newChecksum: null,
+      updateManifestUrl: null,
+      newVersion: "1.0.0",
+    },
+    {
+      ...remoteUpdate,
+      id: "remote-kimi-3",
+      available: false,
+      newChecksum: null,
+      updateManifestUrl: null,
+      newVersion: "1.0.0",
+    },
+  ]);
+  fireEvent.click(refresh);
+  await waitFor(() => expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledWith(true));
+  await waitFor(() =>
+    expect(preview).toHaveBeenLastCalledWith(
+      DEFAULT_REMOTE_PROVIDER_REGISTRY_URL,
+      null,
+      true,
+    ),
+  );
+  expect(await screen.findByText("1 update(s) available")).toBeInTheDocument();
+  expect(
+    await within(work).findByTestId("installed-provider-apply-update-remote-kimi"),
+  ).toBeEnabled();
+  expect(
+    within(other).queryByTestId("installed-provider-apply-update-remote-kimi-3"),
+  ).toBeNull();
+});
+
+test("add_provider_page_checks_saved_manifests_and_confirms_only_updated_accounts", async () => {
   apiMocks.checkRemoteUpdates.mockClear();
   apiMocks.applyRemoteUpdate.mockClear();
+  renderSettings(configWithProviders([
+    { ...remoteProvider, name: "Work", manifestUrl: catalogManifestUrl },
+    { ...remoteProvider, id: "remote-kimi-2", name: "Personal", manifestUrl: catalogManifestUrl },
+  ]));
+  fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+  let card = await installedCard("remote-kimi");
   apiMocks.checkRemoteUpdates.mockResolvedValueOnce([
-    { ...remoteUpdate, updateManifestUrl: "https://example.com/provider.json" },
+    { ...remoteUpdate, updateManifestUrl: catalogManifestUrl },
+    {
+      ...remoteUpdate,
+      id: "remote-kimi-2",
+      available: false,
+      newChecksum: null,
+      updateManifestUrl: null,
+      newVersion: "1.0.0",
+    },
+  ]);
+
+  fireEvent.click(screen.getByTestId("installed-providers-check-updates"));
+  await waitFor(() => expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledWith(true));
+  expect(await screen.findByText("1 update(s) available")).toBeInTheDocument();
+  const apply = await within(card).findByTestId(
+    "installed-provider-apply-update-remote-kimi",
+  );
+  expect(apply).toHaveTextContent("Update provider");
+
+  // The catalog hint opens the same confirmation for the account from this
+  // manifest instead of focusing a per-account row button.
+  fireEvent.click(screen.getByRole("button", { name: /Updates for 1 account/ }));
+  let dialog = await screen.findByRole("dialog", { name: "Apply provider updates" });
+  expect(within(dialog).getByText(/Account name · Work/)).toBeVisible();
+  expect(within(dialog).queryByText(/Account name · Personal/)).toBeNull();
+  expect(within(dialog).getByTestId("confirm-apply-updates")).toHaveTextContent(
+    "Apply 1 update",
+  );
+  fireEvent.click(within(dialog).getByTestId("cancel-apply-updates"));
+  expect(screen.queryByRole("dialog", { name: "Apply provider updates" })).toBeNull();
+  expect(apiMocks.applyRemoteUpdate).not.toHaveBeenCalled();
+
+  fireEvent.click(apply);
+  dialog = await screen.findByRole("dialog", { name: "Apply provider updates" });
+  expect(within(dialog).getByText(/Account name · Work/)).toBeVisible();
+  expect(within(dialog).queryByText(/Account name · Personal/)).toBeNull();
+  fireEvent.click(within(dialog).getByTestId("confirm-apply-updates"));
+
+  await waitFor(() =>
+    expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledWith(
+      "remote-kimi",
+      catalogManifestUrl,
+    ),
+  );
+  expect(await screen.findByText("Update applied")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(
+      within(card).queryByTestId("installed-provider-apply-update-remote-kimi"),
+    ).toBeNull(),
+  );
+  expect(card).toHaveTextContent("1.1.0");
+  expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledTimes(1);
+});
+
+test("add_provider_page_keeps_accounts_from_different_sources_in_separate_groups", async () => {
+  apiMocks.checkRemoteUpdates.mockClear();
+  apiMocks.applyRemoteUpdate.mockClear();
+  const officialUrl = DEFAULT_REMOTE_PROVIDER_REGISTRY_URL;
+  const alphaUrl = "https://example.com/alpha/registry.json";
+  const kimiManifest = "https://example.com/kimi/provider.json";
+  const linkedProvider = (
+    id: string,
+    name: string,
+    registryId: string,
+    registryName: string,
+    registryUrl: string,
+  ): RemoteProviderConfig => ({
+    ...remoteProvider,
+    id,
+    name,
+    manifestUrl: kimiManifest,
+    installSource: {
+      type: "registry",
+      manifestId: "kimi",
+      registryId,
+      registryName,
+      registryUrl,
+    },
+  });
+  renderSettings({
+    ...configWithProviders([
+      linkedProvider("remote-kimi", "Work", "official", "Main", officialUrl),
+      linkedProvider("remote-kimi-beta", "Beta", "alpha", "Alpha", alphaUrl),
+    ]),
+    remoteProviderRegistry: {
+      registryUrl: officialUrl,
+      providerProxyUrl: null,
+      autoUpdate: true,
+      sources: [
+        {
+          id: "official",
+          name: "Main",
+          url: officialUrl,
+          providerProxyUrl: null,
+          autoUpdate: true,
+          enabled: true,
+        },
+        {
+          id: "alpha",
+          name: "Alpha",
+          url: alphaUrl,
+          providerProxyUrl: null,
+          autoUpdate: true,
+          enabled: true,
+        },
+      ],
+    },
+  });
+  const catalogResult = {
+    entries: [
+      {
+        id: "kimi",
+        displayName: "Kimi",
+        version: "1.0.0",
+        description: "Kimi from a catalog",
+        providerUrl: kimiManifest,
+        checksum: "sha256:kimi",
+        installed: false,
+        error: null,
+      },
+    ],
+    fromCache: false,
+    cachedAt: null,
+    refreshError: null,
+  };
+  const preview = apiMocks.previewRemoteProviderRegistry;
+  preview.mockClear();
+  preview
+    .mockResolvedValueOnce(catalogResult)
+    .mockResolvedValueOnce(catalogResult);
+
+  fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+  const officialCard = await installedCard("remote-kimi");
+  const alphaCard = await installedCard("remote-kimi-beta");
+
+  // The same manifest address installed from two configured sources stays as
+  // two cards; grouping is by source + manifest address, not by id or URL alone.
+  expect(within(officialCard).getByText("Main")).toBeVisible();
+  expect(within(alphaCard).getByText("Alpha")).toBeVisible();
+  expect(within(officialCard).getByText("1 account")).toBeVisible();
+  expect(within(alphaCard).getByText("1 account")).toBeVisible();
+
+  apiMocks.checkRemoteUpdates.mockResolvedValueOnce([
+    { ...remoteUpdate, id: "remote-kimi", updateManifestUrl: kimiManifest },
+    {
+      ...remoteUpdate,
+      id: "remote-kimi-beta",
+      newChecksum: "sha256:new-beta",
+      updateManifestUrl: kimiManifest,
+    },
+  ]);
+  fireEvent.click(screen.getByTestId("installed-providers-check-updates"));
+  expect(await screen.findByText("2 update(s) available")).toBeInTheDocument();
+  expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledWith(true);
+
+  // Applying from the first source's card only lists and applies its own
+  // account; the same manifest in another source is untouched.
+  fireEvent.click(
+    await within(officialCard).findByTestId("installed-provider-apply-update-remote-kimi"),
+  );
+  let dialog = await screen.findByRole("dialog", { name: "Apply provider updates" });
+  expect(within(dialog).getByText(/Account name · Work/)).toBeVisible();
+  expect(within(dialog).queryByText(/Beta/)).toBeNull();
+  fireEvent.click(within(dialog).getByTestId("confirm-apply-updates"));
+  await waitFor(() =>
+    expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledWith("remote-kimi", kimiManifest),
+  );
+  expect(await screen.findByText("Update applied")).toBeInTheDocument();
+  expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledTimes(1);
+  expect(
+    await within(alphaCard).findByTestId("installed-provider-apply-update-remote-kimi-beta"),
+  ).toBeEnabled();
+
+  fireEvent.click(
+    within(alphaCard).getByTestId("installed-provider-apply-update-remote-kimi-beta"),
+  );
+  dialog = await screen.findByRole("dialog", { name: "Apply provider updates" });
+  expect(within(dialog).getByText(/Account name · Beta/)).toBeVisible();
+  expect(within(dialog).queryByText(/Work/)).toBeNull();
+  fireEvent.click(within(dialog).getByTestId("confirm-apply-updates"));
+  await waitFor(() =>
+    expect(apiMocks.applyRemoteUpdate).toHaveBeenNthCalledWith(
+      2,
+      "remote-kimi-beta",
+      kimiManifest,
+    ),
+  );
+  expect(await screen.findByText("Update applied")).toBeInTheDocument();
+  expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledTimes(2);
+});
+
+test("add_provider_page_partial_check_failure_reports_counts_and_keeps_failed_account_retryable", async () => {
+  apiMocks.checkRemoteUpdates.mockClear();
+  apiMocks.applyRemoteUpdate.mockClear();
+  renderSettings(configWithProviders([
+    { ...remoteProvider, name: "Work", manifestUrl: catalogManifestUrl },
+    { ...remoteProvider, id: "remote-kimi-2", name: "Personal", manifestUrl: catalogManifestUrl },
+  ]));
+  fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+  let card = await installedCard("remote-kimi");
+
+  apiMocks.checkRemoteUpdates.mockResolvedValueOnce([
+    { ...remoteUpdate, updateManifestUrl: catalogManifestUrl },
+    {
+      id: "remote-kimi-2",
+      available: false,
+      newChecksum: null,
+      updateManifestUrl: null,
+      error: "Provider manifest could not be fetched",
+    },
+  ]);
+  fireEvent.click(screen.getByTestId("installed-providers-check-updates"));
+  expect(
+    await screen.findByText("1 update(s) available, 1 account check(s) failed"),
+  ).toBeInTheDocument();
+  const error = await within(card).findByTestId(
+    "installed-provider-update-error-remote-kimi-2",
+  );
+  expect(error).toHaveAttribute("role", "alert");
+  expect(error).toHaveTextContent(
+    "Account name · Personal: update check failed. Provider manifest could not be fetched",
+  );
+  const refresh = screen.getByTestId("installed-providers-check-updates");
+  expect(refresh).toBeEnabled();
+
+  // The healthy account still has an update; the failed sibling is not offered
+  // for update and its error is not hidden by applying the healthy one.
+  fireEvent.click(
+    within(card).getByTestId("installed-provider-apply-update-remote-kimi"),
+  );
+  let dialog = await screen.findByRole("dialog", { name: "Apply provider updates" });
+  expect(within(dialog).getByText(/Account name · Work/)).toBeVisible();
+  expect(within(dialog).queryByText(/Personal/)).toBeNull();
+  fireEvent.click(within(dialog).getByTestId("confirm-apply-updates"));
+  await waitFor(() =>
+    expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledWith(
+      "remote-kimi",
+      catalogManifestUrl,
+    ),
+  );
+  expect(await screen.findByText("Update applied")).toBeInTheDocument();
+  expect(
+    within(card).getByTestId("installed-provider-update-error-remote-kimi-2"),
+  ).toBeInTheDocument();
+  expect(
+    within(card).queryByTestId("installed-provider-apply-update-remote-kimi"),
+  ).toBeNull();
+
+  // The next check retries the failed account and replaces its error with the
+  // newly available update; the failed check never blocks the retry.
+  apiMocks.checkRemoteUpdates.mockResolvedValueOnce([
+    {
+      ...remoteUpdate,
+      available: false,
+      newChecksum: null,
+      updateManifestUrl: null,
+      newVersion: "1.0.0",
+    },
+    {
+      ...remoteUpdate,
+      id: "remote-kimi-2",
+      newChecksum: "sha256:new2",
+      updateManifestUrl: catalogManifestUrl,
+    },
+  ]);
+  fireEvent.click(refresh);
+  expect(await screen.findByText("1 update(s) available")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(
+      within(card).queryByTestId("installed-provider-update-error-remote-kimi-2"),
+    ).toBeNull(),
+  );
+  expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledTimes(2);
+  expect(apiMocks.checkRemoteUpdates).toHaveBeenLastCalledWith(true);
+
+  fireEvent.click(
+    within(card).getByTestId("installed-provider-apply-update-remote-kimi"),
+  );
+  dialog = await screen.findByRole("dialog", { name: "Apply provider updates" });
+  expect(within(dialog).getByText(/Account name · Personal/)).toBeVisible();
+  expect(within(dialog).queryByText(/Work/)).toBeNull();
+  fireEvent.click(within(dialog).getByTestId("confirm-apply-updates"));
+  await waitFor(() =>
+    expect(apiMocks.applyRemoteUpdate).toHaveBeenNthCalledWith(
+      2,
+      "remote-kimi-2",
+      catalogManifestUrl,
+    ),
+  );
+  expect(await screen.findByText("Update applied")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(
+      within(card).queryByTestId("installed-provider-apply-update-remote-kimi"),
+    ).toBeNull(),
+  );
+  card = screen.getByTestId("installed-provider-remote-kimi");
+});
+
+test("add_provider_page_batch_update_applies_only_group_members_and_keeps_failures_retryable", async () => {
+  apiMocks.checkRemoteUpdates.mockClear();
+  apiMocks.applyRemoteUpdate.mockClear();
+  const otherManifestUrl = "https://example.com/deepseek/provider.json";
+  renderSettings(configWithProviders([
+    { ...remoteProvider, name: "Work", manifestUrl: catalogManifestUrl },
+    { ...remoteProvider, id: "remote-kimi-2", name: "Personal", manifestUrl: catalogManifestUrl },
+    { ...remoteProvider, id: "remote-kimi-3", name: "Other", manifestUrl: catalogManifestUrl },
+    { ...remoteProvider, id: "remote-deepseek", name: "DeepSeek", manifestUrl: otherManifestUrl },
+  ]));
+  fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+  let kimiCard = await installedCard("remote-kimi");
+  let deepseekCard = await installedCard("remote-deepseek");
+  apiMocks.checkRemoteUpdates.mockResolvedValueOnce([
+    { ...remoteUpdate, updateManifestUrl: catalogManifestUrl },
+    { ...remoteUpdate, id: "remote-kimi-2", updateManifestUrl: catalogManifestUrl },
+    {
+      ...remoteUpdate,
+      id: "remote-kimi-3",
+      available: false,
+      newChecksum: null,
+      updateManifestUrl: null,
+      newVersion: "1.0.0",
+    },
+    { ...remoteUpdate, id: "remote-deepseek", updateManifestUrl: otherManifestUrl },
+  ]);
+  fireEvent.click(screen.getByTestId("installed-providers-check-updates"));
+  expect(await screen.findByText("3 update(s) available")).toBeInTheDocument();
+
+  const kimiApply = await within(kimiCard).findByTestId(
+    "installed-provider-apply-update-remote-kimi",
+  );
+  expect(kimiApply).toHaveTextContent("Update provider (2)");
+  expect(
+    within(deepseekCard).getByTestId("installed-provider-apply-update-remote-deepseek"),
+  ).toHaveTextContent("Update provider");
+
+  // Confirm the first group: the up-to-date sibling and the other group's
+  // account are not part of the batch. The first account succeeds, the second
+  // fails and must stay available for a retry.
+  apiMocks.applyRemoteUpdate
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce("Provider update failed");
+  fireEvent.click(kimiApply);
+  let dialog = await screen.findByRole("dialog", { name: "Apply provider updates" });
+  expect(within(dialog).getByText(/Account name · Work/)).toBeVisible();
+  expect(within(dialog).getByText(/Account name · Personal/)).toBeVisible();
+  expect(within(dialog).queryByText(/Other/)).toBeNull();
+  expect(within(dialog).queryByText(/DeepSeek/)).toBeNull();
+  expect(within(dialog).getByTestId("confirm-apply-updates")).toHaveTextContent(
+    "Apply 2 updates",
+  );
+  fireEvent.click(within(dialog).getByTestId("confirm-apply-updates"));
+
+  expect(await screen.findByText("1 updated, 1 failed")).toBeInTheDocument();
+  expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledTimes(2);
+  expect(apiMocks.applyRemoteUpdate).toHaveBeenNthCalledWith(
+    1,
+    "remote-kimi",
+    catalogManifestUrl,
+  );
+  expect(apiMocks.applyRemoteUpdate).toHaveBeenNthCalledWith(
+    2,
+    "remote-kimi-2",
+    catalogManifestUrl,
+  );
+
+  // The failed account keeps its update available for a retry; the other group
+  // was never touched and still updates independently.
+  kimiCard = await installedCard("remote-kimi");
+  deepseekCard = await installedCard("remote-deepseek");
+  const retryKimi = within(kimiCard).getByTestId(
+    "installed-provider-apply-update-remote-kimi",
+  );
+  expect(retryKimi).toHaveTextContent("Update provider");
+  const deepseekApply = within(deepseekCard).getByTestId(
+    "installed-provider-apply-update-remote-deepseek",
+  );
+  expect(deepseekApply).toBeEnabled();
+
+  fireEvent.click(deepseekApply);
+  dialog = await screen.findByRole("dialog", { name: "Apply provider updates" });
+  expect(within(dialog).getByText(/Account name · DeepSeek/)).toBeVisible();
+  expect(within(dialog).queryByText(/Work|Personal|Other/)).toBeNull();
+  fireEvent.click(within(dialog).getByTestId("confirm-apply-updates"));
+  await waitFor(() =>
+    expect(apiMocks.applyRemoteUpdate).toHaveBeenNthCalledWith(
+      3,
+      "remote-deepseek",
+      otherManifestUrl,
+    ),
+  );
+  expect(await screen.findByText("Update applied")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(
+      within(deepseekCard).queryByTestId(
+        "installed-provider-apply-update-remote-deepseek",
+      ),
+    ).toBeNull(),
+  );
+
+  // Retrying the failed account lists only that account and does not re-apply
+  // the account that already succeeded.
+  kimiCard = await installedCard("remote-kimi");
+  const retryAfterOtherGroup = within(kimiCard).getByTestId(
+    "installed-provider-apply-update-remote-kimi",
+  );
+  fireEvent.click(retryAfterOtherGroup);
+  dialog = await screen.findByRole("dialog", { name: "Apply provider updates" });
+  expect(within(dialog).getByText(/Account name · Personal/)).toBeVisible();
+  expect(within(dialog).queryByText(/Work/)).toBeNull();
+  expect(within(dialog).getByTestId("confirm-apply-updates")).toHaveTextContent(
+    "Apply 1 update",
+  );
+  fireEvent.click(within(dialog).getByTestId("confirm-apply-updates"));
+  await waitFor(() =>
+    expect(apiMocks.applyRemoteUpdate).toHaveBeenNthCalledWith(
+      4,
+      "remote-kimi-2",
+      catalogManifestUrl,
+    ),
+  );
+  expect(await screen.findByText("Update applied")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(
+      within(kimiCard).queryByTestId("installed-provider-apply-update-remote-kimi"),
+    ).toBeNull(),
+  );
+  expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledTimes(4);
+});
+
+test("add_provider_page_checks_and_applies_updates_after_the_initial_catalog_load_fails", async () => {
+  apiMocks.checkRemoteUpdates.mockClear();
+  apiMocks.applyRemoteUpdate.mockClear();
+  const preview = apiMocks.previewRemoteProviderRegistry;
+  preview.mockClear();
+  preview.mockRejectedValueOnce(new Error("Catalog offline"));
+  apiMocks.checkRemoteUpdates.mockResolvedValueOnce([
+    { ...remoteUpdate, updateManifestUrl: remoteProvider.manifestUrl },
   ]);
   renderSettings(configWithProviders([remoteProvider]));
 
   fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
   expect(await screen.findByTestId("add-provider-page")).toBeInTheDocument();
-
-  fireEvent.click(screen.getByTestId("installed-providers-check-updates"));
-  expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledWith(true);
+  expect(await screen.findByText(/Catalog offline/)).toBeInTheDocument();
+  const refresh = screen.getByTestId("installed-providers-check-updates");
+  expect(refresh).toBeEnabled();
+  fireEvent.click(refresh);
+  await waitFor(() => expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledWith(true));
   expect(await screen.findByText("1 update(s) available")).toBeInTheDocument();
-  const apply = await screen.findByTestId("installed-provider-apply-update-remote-kimi");
+  await waitFor(() =>
+    expect(preview).toHaveBeenLastCalledWith(
+      DEFAULT_REMOTE_PROVIDER_REGISTRY_URL,
+      null,
+      true,
+    ),
+  );
 
-  fireEvent.click(apply);
+  fireEvent.click(
+    await screen.findByTestId("installed-provider-apply-update-remote-kimi"),
+  );
+  const dialog = await screen.findByRole("dialog", { name: "Apply provider updates" });
+  fireEvent.click(within(dialog).getByTestId("confirm-apply-updates"));
+  await waitFor(() =>
+    expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledWith(
+      "remote-kimi",
+      remoteProvider.manifestUrl,
+    ),
+  );
   expect(await screen.findByText("Update applied")).toBeInTheDocument();
   await waitFor(() =>
     expect(
       screen.queryByTestId("installed-provider-apply-update-remote-kimi"),
-    ).not.toBeInTheDocument(),
-  );
-  expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledWith(
-    "remote-kimi",
-    null,
+    ).toBeNull(),
   );
   expect(
     within(screen.getByTestId("installed-provider-remote-kimi")).getByText("1.1.0"),
   ).toBeInTheDocument();
 });
 
-test("add_provider_page_freezes_catalog_during_update_operations", async () => {
+test("add_provider_page_freezes_actions_while_updates_are_checked_and_applied", async () => {
   apiMocks.checkRemoteUpdates.mockClear();
   apiMocks.applyRemoteUpdate.mockClear();
   let resolveCheck: (updates: MockRemoteUpdate[]) => void = () => undefined;
@@ -684,21 +1265,22 @@ test("add_provider_page_freezes_catalog_during_update_operations", async () => {
 
   fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
   expect(await screen.findByTestId("add-provider-page")).toBeInTheDocument();
-
-  fireEvent.click(screen.getByTestId("installed-providers-check-updates"));
+  await installedCard("remote-kimi");
+  const addAccount = screen.getByTestId("installed-provider-add-account-remote-kimi");
+  const checkButton = screen.getByTestId("installed-providers-check-updates");
+  fireEvent.click(checkButton);
   await waitFor(() => expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledTimes(1));
   expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledWith(true);
-  expect(screen.getByTestId("installed-provider-enabled-remote-kimi")).toBeDisabled();
-  expect(screen.getByTestId("installed-providers-check-updates")).toBeDisabled();
-  expect(screen.getByTestId("installed-providers-check-updates")).toHaveTextContent(
-    "Checking...",
-  );
+  expect(addAccount).toBeDisabled();
+  expect(checkButton).toBeDisabled();
+  expect(checkButton).toHaveTextContent("Checking...");
 
   await act(async () => {
     resolveCheck([{ ...remoteUpdate, updateManifestUrl: null }]);
   });
   expect(await screen.findByText("1 update(s) available")).toBeInTheDocument();
-  expect(screen.getByTestId("installed-provider-enabled-remote-kimi")).toBeEnabled();
+  expect(addAccount).toBeEnabled();
+  expect(checkButton).toBeEnabled();
 
   // A failed apply stays readable and keeps the action available for retry.
   let rejectApply: (reason: string) => void = () => undefined;
@@ -711,17 +1293,21 @@ test("add_provider_page_freezes_catalog_during_update_operations", async () => {
   fireEvent.click(
     await screen.findByTestId("installed-provider-apply-update-remote-kimi"),
   );
+  const dialog = await screen.findByRole("dialog", { name: "Apply provider updates" });
+  fireEvent.click(within(dialog).getByTestId("confirm-apply-updates"));
   await waitFor(() => expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledTimes(1));
   expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledWith("remote-kimi", null);
   expect(screen.getByTestId("installed-provider-apply-update-remote-kimi")).toBeDisabled();
-  expect(screen.getByTestId("installed-provider-enabled-remote-kimi")).toBeDisabled();
+  expect(addAccount).toBeDisabled();
+  expect(checkButton).toBeDisabled();
 
   await act(async () => {
     rejectApply("Provider update failed");
   });
   expect(await screen.findByText("Provider update failed")).toBeInTheDocument();
   expect(screen.getByTestId("installed-provider-apply-update-remote-kimi")).toBeEnabled();
-  expect(screen.getByTestId("installed-provider-enabled-remote-kimi")).toBeEnabled();
+  expect(addAccount).toBeEnabled();
+  expect(checkButton).toBeEnabled();
 });
 
 test("add_provider_page_check_updates_failure_shows_the_ipc_error_string", async () => {
@@ -738,21 +1324,32 @@ test("add_provider_page_check_updates_failure_shows_the_ipc_error_string", async
   expect(
     screen.queryByTestId("installed-provider-apply-update-remote-kimi"),
   ).not.toBeInTheDocument();
-  expect(screen.getByTestId("installed-provider-enabled-remote-kimi")).toBeEnabled();
+  expect(screen.getByTestId("installed-provider-add-account-remote-kimi")).toBeEnabled();
 });
 
-test("main_registry_update_at_another_address_does_not_appear_on_the_add_page", async () => {
+test("an_update_for_another_manifest_address_never_appears_on_either_entry", async () => {
   apiMocks.checkRemoteUpdates.mockClear();
   renderSettings(configWithProviders([remoteProvider]));
 
-  // The main Providers view checks registry entries: this update points at the
-  // registry's manifest address, not the installed instance's saved manifest.
+  // The main Providers view checks each saved manifest. Even a stale result
+  // that points at another address must not surface on the main page...
+  apiMocks.checkRemoteUpdates.mockResolvedValueOnce([crossAddressUpdate]);
   fireEvent.click(screen.getByRole("button", { name: "Check Updates" }));
-  await screen.findByText("1 update(s) available");
-  expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledTimes(1));
   expect(apiMocks.checkRemoteUpdates).not.toHaveBeenCalledWith(true);
-  expect(screen.getByTestId("apply-provider-update-remote-kimi")).toBeInTheDocument();
+  // The filtered cross-address result leaves the account without a current
+  // check result, so the page asks for a re-check instead of claiming it is
+  // up to date or reporting a failed check.
+  expect(
+    await screen.findByText("Some accounts have no current result. Check again."),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/account check\(s\) failed/)).toBeNull();
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Check Updates" })).toBeEnabled(),
+  );
+  expect(screen.queryByTestId("apply-provider-update-remote-kimi")).toBeNull();
 
+  // ...nor on the Add page, where the same saved manifest is checked again.
   fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
   expect(await screen.findByTestId("add-provider-page")).toBeInTheDocument();
   expect(await screen.findByTestId("installed-provider-remote-kimi")).toBeInTheDocument();
@@ -760,11 +1357,11 @@ test("main_registry_update_at_another_address_does_not_appear_on_the_add_page", 
     screen.queryByTestId("installed-provider-apply-update-remote-kimi"),
   ).not.toBeInTheDocument();
 
-  // Checking from the Add page checks the saved manifest and can surface the
-  // update again under that address.
+  // Checking from Add uses the saved manifest and surfaces the update under
+  // that address, with checkRemoteUpdates(true).
   apiMocks.checkRemoteUpdates.mockClear();
   apiMocks.checkRemoteUpdates.mockResolvedValueOnce([
-    { ...remoteUpdate, updateManifestUrl: "https://example.com/provider.json" },
+    { ...remoteUpdate, updateManifestUrl: remoteProvider.manifestUrl },
   ]);
   fireEvent.click(screen.getByTestId("installed-providers-check-updates"));
   expect(
@@ -773,18 +1370,12 @@ test("main_registry_update_at_another_address_does_not_appear_on_the_add_page", 
   expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledWith(true);
 });
 
-test("discarded_dirty_draft_install_failure_shows_inline_error_and_allows_retry", async () => {
+test("manifest_install_failure_shows_inline_error_and_allows_retry", async () => {
   apiMocks.installRemoteProviderManifest.mockClear();
   renderSettings(configWithProviders([remoteProvider]));
 
   fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
   expect(await screen.findByTestId("add-provider-page")).toBeInTheDocument();
-
-  // Dirty the draft through the new enabled toggle; the Save bar owns it.
-  const enabledToggle = screen.getByTestId("installed-provider-enabled-remote-kimi");
-  expect(enabledToggle).toBeChecked();
-  fireEvent.click(enabledToggle);
-  expect(enabledToggle).not.toBeChecked();
 
   let rejectInstall: (reason: string) => void = () => undefined;
   apiMocks.installRemoteProviderManifest.mockImplementationOnce(
@@ -799,24 +1390,22 @@ test("discarded_dirty_draft_install_failure_shows_inline_error_and_allows_retry"
   });
   fireEvent.click(screen.getByTestId("install-remote-provider-manifest"));
 
-  // The dirty draft gates the install; Discard drops the draft and runs it.
-  expect(screen.getByRole("dialog", { name: "Unsaved changes" })).toBeInTheDocument();
-  fireEvent.click(screen.getByTestId("discard-unsaved-changes"));
-
   await waitFor(() => expect(apiMocks.installRemoteProviderManifest).toHaveBeenCalledTimes(1));
   await waitFor(() => {
-    expect(screen.getByTestId("installed-provider-enabled-remote-kimi")).toBeChecked();
-    expect(screen.getByTestId("installed-provider-enabled-remote-kimi")).toBeDisabled();
+    expect(screen.getByTestId("installed-provider-add-account-remote-kimi")).toBeDisabled();
     expect(screen.getByTestId("install-remote-provider-manifest")).toBeDisabled();
+    expect(screen.getByTestId("installed-providers-check-updates")).toBeDisabled();
   });
 
-  // The rejection after Discard reaches the caller and renders inline.
+  // The rejection reaches the caller and renders inline without leaving the page.
   await act(async () => {
     rejectInstall("Manifest download failed");
   });
   expect(await screen.findByText("Manifest download failed")).toBeInTheDocument();
+  expect(screen.getByTestId("add-provider-page")).toBeInTheDocument();
+  expect(screen.queryByTestId("provider-setup-page")).not.toBeInTheDocument();
   await waitFor(() => {
-    expect(screen.getByTestId("installed-provider-enabled-remote-kimi")).toBeEnabled();
+    expect(screen.getByTestId("installed-provider-add-account-remote-kimi")).toBeEnabled();
     expect(screen.getByTestId("install-remote-provider-manifest")).toBeEnabled();
   });
 
@@ -834,8 +1423,8 @@ test("add_provider_page_failed_add_account_shows_the_ipc_error_string", async ()
 
   fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
   expect(await screen.findByTestId("add-provider-page")).toBeInTheDocument();
-  const row = within(await screen.findByTestId("installed-provider-remote-kimi"));
-  fireEvent.click(await row.findByTestId("installed-provider-add-account-remote-kimi"));
+  const card = await installedCard("remote-kimi");
+  fireEvent.click(within(card).getByTestId("installed-provider-add-account-remote-kimi"));
 
   await waitFor(() =>
     expect(apiMocks.installRemoteProviderManifest).toHaveBeenCalledWith(
@@ -848,21 +1437,50 @@ test("add_provider_page_failed_add_account_shows_the_ipc_error_string", async ()
     ),
   );
   // Tauri rejects with a plain string; it surfaces as the inline account error.
-  expect(await row.findByText("Provider source is unavailable")).toBeInTheDocument();
+  const accountError = await screen.findByTestId(
+    "installed-provider-add-account-error-remote-kimi",
+  );
+  expect(accountError).toHaveAttribute("role", "alert");
+  expect(accountError).toHaveTextContent("Provider source is unavailable");
   expect(screen.getByTestId("add-provider-page")).toBeInTheDocument();
   expect(screen.queryByTestId("provider-setup-page")).not.toBeInTheDocument();
   expect(screen.getByTestId("installed-provider-add-account-remote-kimi")).toBeEnabled();
 });
 
-test("add_provider_page_removal_failure_is_readable_in_the_dialog", async () => {
+test("add_provider_page_add_account_reuses_the_matching_catalog_snapshot", async () => {
+  apiMocks.installRemoteProviderManifest.mockClear();
+  renderSettings(configWithProviders([
+    { ...remoteProvider, name: "Work", manifestUrl: catalogManifestUrl },
+  ]));
+
+  fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+  expect(await screen.findByTestId("add-provider-page")).toBeInTheDocument();
+  const card = await installedCard("remote-kimi");
+  fireEvent.click(within(card).getByTestId("installed-provider-add-account-remote-kimi"));
+
+  // The saved manifest address is used for another account; checksum and
+  // registry come from the same-source catalog entry, never a cache token.
+  await waitFor(() =>
+    expect(apiMocks.installRemoteProviderManifest).toHaveBeenCalledWith(
+      catalogManifestUrl,
+      "sha256:manifest",
+      null,
+      true,
+      DEFAULT_REMOTE_PROVIDER_REGISTRY_URL,
+      null,
+    ),
+  );
+  expect(await screen.findByTestId("provider-setup-page")).toBeInTheDocument();
+});
+
+test("providers_removal_failure_is_readable_in_the_dialog", async () => {
   apiMocks.removeRemoteProvider.mockRejectedValueOnce(
     "Could not remove the Provider",
   );
   renderSettings(configWithProviders([remoteProvider]));
 
-  fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
-  expect(await screen.findByTestId("add-provider-page")).toBeInTheDocument();
-  fireEvent.click(await screen.findByTestId("installed-provider-remove-remote-kimi"));
+  fireEvent.click(screen.getByTestId("more-provider-remote-kimi"));
+  fireEvent.click(screen.getByTestId("remove-provider-remote-kimi"));
   const dialog = await screen.findByRole("dialog", {
     name: "Remove provider Remote Kimi?",
   });
@@ -876,20 +1494,21 @@ test("add_provider_page_removal_failure_is_readable_in_the_dialog", async () => 
   expect(within(dialog).getByTestId("confirm-remove-provider")).toBeEnabled();
   expect(within(dialog).getByTestId("remove-managed-secrets")).toBeEnabled();
   expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeEnabled();
-  expect(screen.getByTestId("installed-provider-remote-kimi")).toBeInTheDocument();
+  expect(screen.getByTestId("settings-provider-remote-kimi")).toBeInTheDocument();
 
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
   // Reopening starts clean instead of replaying the previous error.
-  fireEvent.click(screen.getByTestId("installed-provider-remove-remote-kimi"));
+  // The "More" actions stay expanded after Cancel, so Remove is still visible.
+  fireEvent.click(screen.getByTestId("remove-provider-remote-kimi"));
   const reopened = await screen.findByRole("dialog", {
     name: "Remove provider Remote Kimi?",
   });
   expect(within(reopened).queryByTestId("remove-provider-error")).not.toBeInTheDocument();
 });
 
-test("add_provider_page_removal_freezes_the_dialog_and_catalog_while_in_flight", async () => {
+test("providers_removal_freezes_the_dialog_and_saving_while_in_flight", async () => {
   apiMocks.removeRemoteProvider.mockClear();
   let finishRemoval: () => void = () => undefined;
   apiMocks.removeRemoteProvider.mockImplementationOnce(
@@ -910,9 +1529,8 @@ test("add_provider_page_removal_freezes_the_dialog_and_catalog_while_in_flight",
   );
   renderSettings(configWithProviders([remoteProvider]));
 
-  fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
-  expect(await screen.findByTestId("add-provider-page")).toBeInTheDocument();
-  fireEvent.click(await screen.findByTestId("installed-provider-remove-remote-kimi"));
+  fireEvent.click(screen.getByTestId("more-provider-remote-kimi"));
+  fireEvent.click(screen.getByTestId("remove-provider-remote-kimi"));
   const dialog = await screen.findByRole("dialog", {
     name: "Remove provider Remote Kimi?",
   });
@@ -922,7 +1540,9 @@ test("add_provider_page_removal_freezes_the_dialog_and_catalog_while_in_flight",
   expect(within(dialog).getByTestId("confirm-remove-provider")).toBeDisabled();
   expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
   expect(within(dialog).getByTestId("remove-managed-secrets")).toBeDisabled();
-  expect(screen.getByTestId("installed-provider-remove-remote-kimi")).toBeDisabled();
+  // A persisted removal may reload the whole config, so saving the draft is
+  // frozen until the removal settles.
+  expect(screen.getByTestId("save-settings-button")).toBeDisabled();
   // A second confirmation in flight does not start another removal.
   fireEvent.click(within(dialog).getByTestId("confirm-remove-provider"));
   expect(apiMocks.removeRemoteProvider).toHaveBeenCalledTimes(1);
@@ -931,7 +1551,7 @@ test("add_provider_page_removal_freezes_the_dialog_and_catalog_while_in_flight",
     finishRemoval();
   });
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  expect(screen.queryByTestId("installed-provider-remote-kimi")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("settings-provider-remote-kimi")).not.toBeInTheDocument();
   expect(screen.getByText("Provider removed")).toBeInTheDocument();
 });
 
@@ -941,12 +1561,12 @@ test("saving a provider source returns to the catalog and refreshes it with its 
 
   fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
   await screen.findByText("Catalog Kimi");
-  fireEvent.click(screen.getByRole("button", { name: "Manage Source" }));
+  fireEvent.click(screen.getByRole("button", { name: "Manage Sources" }));
+  expect(await screen.findByTestId("provider-source-page")).toBeInTheDocument();
 
-  fireEvent.change(screen.getByLabelText("Installation source proxy URL (optional)"), {
-    target: { value: "socks5://127.0.0.1:1080" },
-  });
-  expect(screen.getByLabelText("Installation source proxy URL (optional)")).toHaveAttribute(
+  const proxyInput = await screen.findByTestId("remote-provider-proxy-url-input");
+  fireEvent.change(proxyInput, { target: { value: "socks5://127.0.0.1:1080" } });
+  expect(screen.getByTestId("remote-provider-proxy-url-input")).toHaveAttribute(
     "placeholder",
     "http://host:port or socks5://host:port",
   );
@@ -1128,10 +1748,191 @@ test("settings_checks_and_applies_remote_provider_update", async () => {
   await waitFor(() =>
     expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledWith(
       "remote-kimi",
-      "https://registry.example.com/kimi/provider.json"
+      "https://example.com/provider.json"
     )
   );
   expect(await screen.findByText("1.1.0")).toBeInTheDocument();
+});
+
+test("settings_applies_an_update_with_no_checked_address_as_null", async () => {
+  renderSettings();
+  apiMocks.checkRemoteUpdates.mockResolvedValueOnce([
+    { ...remoteUpdate, updateManifestUrl: null },
+  ]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Check Updates" }));
+  await screen.findByText("1 update(s) available");
+  fireEvent.click(screen.getByTestId("apply-provider-update-remote-kimi"));
+
+  await waitFor(() =>
+    expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledWith("remote-kimi", null),
+  );
+  expect(await screen.findByText("Update applied")).toBeInTheDocument();
+});
+
+test("settings_reports_partial_update_check_failures_and_allows_retry", async () => {
+  apiMocks.checkRemoteUpdates.mockClear();
+  apiMocks.applyRemoteUpdate.mockClear();
+  renderSettings(configWithProviders([
+    remoteProvider,
+    {
+      ...remoteProvider,
+      id: "remote-deepseek",
+      name: "Remote DeepSeek",
+      manifestUrl: "https://example.com/deepseek/provider.json",
+    },
+  ]));
+
+  apiMocks.checkRemoteUpdates.mockResolvedValueOnce([
+    { ...remoteUpdate, updateManifestUrl: "https://example.com/provider.json" },
+    {
+      id: "remote-deepseek",
+      available: false,
+      newChecksum: null,
+      updateManifestUrl: null,
+      error: "Provider manifest could not be fetched",
+    },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Check Updates" }));
+
+  expect(
+    await screen.findByText("1 update(s) available, 1 account check(s) failed"),
+  ).toBeInTheDocument();
+  expect(apiMocks.checkRemoteUpdates).toHaveBeenCalledTimes(1);
+  expect(apiMocks.checkRemoteUpdates).not.toHaveBeenCalledWith(true);
+  expect(screen.getByTestId("apply-provider-update-remote-kimi")).toBeInTheDocument();
+  expect(screen.queryByTestId("apply-provider-update-remote-deepseek")).toBeNull();
+  const failure = screen.getByTestId("provider-update-error-remote-deepseek");
+  expect(failure).toHaveTextContent("Failed to check updates");
+  expect(failure).toHaveAttribute("title", "Provider manifest could not be fetched");
+  expect(screen.getByRole("button", { name: "Check Updates" })).toBeEnabled();
+
+  // The healthy account's update still applies while the failed account has no
+  // update button and keeps its readable failure marker.
+  fireEvent.click(screen.getByTestId("apply-provider-update-remote-kimi"));
+  await waitFor(() =>
+    expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledWith(
+      "remote-kimi",
+      "https://example.com/provider.json",
+    ),
+  );
+  expect(await screen.findByText("Update applied")).toBeInTheDocument();
+  expect(screen.getByTestId("provider-update-error-remote-deepseek")).toBeInTheDocument();
+
+  // The next check retries the failed account; a result replaces the error and
+  // makes that account updateable.
+  apiMocks.checkRemoteUpdates.mockResolvedValueOnce([
+    {
+      ...remoteUpdate,
+      available: false,
+      newChecksum: null,
+      updateManifestUrl: null,
+      newVersion: "1.0.0",
+    },
+    {
+      ...remoteUpdate,
+      id: "remote-deepseek",
+      newChecksum: "sha256:new2",
+      updateManifestUrl: "https://example.com/deepseek/provider.json",
+    },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Check Updates" }));
+  expect(await screen.findByText("1 update(s) available")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.queryByTestId("provider-update-error-remote-deepseek")).toBeNull(),
+  );
+  expect(screen.getByTestId("apply-provider-update-remote-deepseek")).toBeInTheDocument();
+  expect(screen.queryByText(/account check\(s\) failed/)).toBeNull();
+});
+
+test("settings_asks_to_recheck_when_an_account_has_no_current_result", async () => {
+  renderSettings(configWithProviders([
+    remoteProvider,
+    {
+      ...remoteProvider,
+      id: "remote-deepseek",
+      name: "Remote DeepSeek",
+      manifestUrl: "https://example.com/deepseek/provider.json",
+    },
+  ]));
+
+  // Only one of the two accounts reports a result this round.
+  apiMocks.checkRemoteUpdates.mockResolvedValueOnce([
+    { ...remoteUpdate, updateManifestUrl: "https://example.com/provider.json" },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Check Updates" }));
+
+  expect(
+    await screen.findByText(/Some accounts have no current result\. Check again\./),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/1 update\(s\) available/)).toBeInTheDocument();
+  expect(screen.queryByText(/account check\(s\) failed/)).toBeNull();
+  expect(screen.getByTestId("apply-provider-update-remote-kimi")).toBeInTheDocument();
+  expect(screen.queryByTestId("apply-provider-update-remote-deepseek")).toBeNull();
+  expect(screen.queryByTestId("provider-update-error-remote-deepseek")).toBeNull();
+});
+
+test("settings_batch_update_keeps_failed_accounts_retryable_and_skips_applied_ones", async () => {
+  apiMocks.checkRemoteUpdates.mockClear();
+  apiMocks.applyRemoteUpdate.mockClear();
+  renderSettings(configWithProviders([
+    remoteProvider,
+    {
+      ...remoteProvider,
+      id: "remote-deepseek",
+      name: "Remote DeepSeek",
+      manifestUrl: "https://example.com/deepseek/provider.json",
+    },
+  ]));
+
+  apiMocks.checkRemoteUpdates.mockResolvedValueOnce([
+    { ...remoteUpdate, updateManifestUrl: "https://example.com/provider.json" },
+    {
+      ...remoteUpdate,
+      id: "remote-deepseek",
+      updateManifestUrl: "https://example.com/deepseek/provider.json",
+    },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Check Updates" }));
+  expect(await screen.findByText("2 update(s) available")).toBeInTheDocument();
+
+  apiMocks.applyRemoteUpdate
+    .mockRejectedValueOnce("Provider update failed")
+    .mockResolvedValueOnce(undefined);
+  fireEvent.click(screen.getByTestId("apply-all-provider-updates"));
+
+  expect(await screen.findByText("1 updated, 1 failed")).toBeInTheDocument();
+  expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledTimes(2);
+  expect(apiMocks.applyRemoteUpdate).toHaveBeenNthCalledWith(
+    1,
+    "remote-kimi",
+    "https://example.com/provider.json",
+  );
+  expect(apiMocks.applyRemoteUpdate).toHaveBeenNthCalledWith(
+    2,
+    "remote-deepseek",
+    "https://example.com/deepseek/provider.json",
+  );
+  // The failed account keeps its update and the batch action stays available
+  // for just that account; the applied account is no longer offered.
+  expect(screen.getByTestId("apply-provider-update-remote-kimi")).toBeInTheDocument();
+  expect(screen.queryByTestId("apply-provider-update-remote-deepseek")).toBeNull();
+  expect(screen.getByTestId("apply-all-provider-updates")).toHaveTextContent(
+    "Apply all updates (1)",
+  );
+
+  fireEvent.click(screen.getByTestId("apply-all-provider-updates"));
+  await waitFor(() => expect(apiMocks.applyRemoteUpdate).toHaveBeenCalledTimes(3));
+  expect(apiMocks.applyRemoteUpdate).toHaveBeenNthCalledWith(
+    3,
+    "remote-kimi",
+    "https://example.com/provider.json",
+  );
+  expect(await screen.findByText("1 update(s) applied")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.queryByTestId("apply-all-provider-updates")).toBeNull(),
+  );
+  expect(screen.queryByTestId("apply-provider-update-remote-kimi")).toBeNull();
 });
 
 test("settings_clears_stale_provider_updates_when_a_later_check_fails", async () => {

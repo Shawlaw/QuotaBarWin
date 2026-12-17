@@ -15,7 +15,7 @@ English version: [`README.en.md`](README.en.md).
 
 `manifest.example.json` 是独立的最小 manifest 模板，创建新提供方时可以复制后修改。使用 `builtin-js` 时必须保留 schema 2 和 `minAppVersion`，否则新提供方会被拒绝；这能让旧版应用在下载新脚本前安全停止更新。
 
-`registry.json` 是列出所有示例提供方的注册表。在 QuotaBarWin 中打开 **设置 → 提供方 → 添加提供方**，点击 **管理来源**，用 **添加来源** 加入它的 URL 或本地路径并保存。回到添加提供方页后，就可以逐个安装这些示例。
+`registry.json` 列出全部示例提供方。启用默认来源时，在 **设置 → 提供方 → 添加提供方** 即可离线安装内置示例。要测试自己托管的副本，请按下文步骤添加来源。
 
 本仓库托管的示例 registry URL：
 
@@ -41,8 +41,8 @@ https://raw.githubusercontent.com/Shawlaw/QuotaBarWin/main/examples/remote-provi
 
 1. 将整个 `remote-providers/` 目录上传到静态托管服务，例如 GitHub Raw。
 2. 在 QuotaBarWin 中打开 **设置 → 提供方 → 添加提供方**，点击 **管理来源**。
-3. 点击 **添加来源**，将 `registry.json` 的 raw URL 或本地路径填入 **Registry URL 或本地路径**，保存后会自动回到添加提供方页。
-4. 在推荐目录中点击所需示例的 **安装**。
+3. 点击 **添加来源**，填写 `registry.json` 的原始文件 URL 或本地路径，测试后保存。
+4. 回到添加提供方页，按来源筛选并核对清单地址，点击 **安装**。同一清单可以 **添加账号**。测试同 ID 的不同实现时，请使用不同的清单地址。
 
 Manifest 格式和输出协议见 [`docs/remote-provider-guide.md`](../../docs/remote-provider-guide.md)。
 
@@ -85,6 +85,6 @@ sha256sum provider.js
 
 然后将 `checksums.source` 设置为 `sha256:<hex>`。
 
-如果修改 `provider.json` 本身，包括 `version` 等展示元数据，也需要重新计算该 manifest 的 checksum 并更新 `registry.json`。
+修改 `provider.json` 后，请重新计算清单的 checksum 并更新 `registry.json`。如果只修改清单，记得提高 `version`，这样已安装的账号即使脚本校验值不变也能检测到更新。检查更新时仍须提供 `checksums.source`。
 
 修改示例提供方后，还需要运行 `npm run providers:bundle` 重新生成内置 bundle（`src-tauri/src/provider_bundle.json`）；`npm run providers:bundle:check` 和 `cargo test` 会校验它是否与示例目录一致。

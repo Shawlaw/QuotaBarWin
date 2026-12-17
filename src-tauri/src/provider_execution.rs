@@ -1055,6 +1055,7 @@ mod tests {
                 )]),
                 setup_state: crate::config::ProviderSetupState::Ready,
                 setup_last_tested_at: None,
+                install_source: None,
             };
             tasks.push(production_task(&temp, provider, Vec::new()));
         }

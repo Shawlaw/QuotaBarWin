@@ -178,13 +178,15 @@ async function assertAppStartedAndShowsQuota() {
   assert.match(slowStatusText, /error|错误/i);
 }
 
-// Covers the Add Provider page's installed-Providers section end to end: a
-// local manifest in the isolated portable fixture (no network, no credentials)
-// installs an instance, its saved manifest is bumped while a conflicting local
-// registry entry advertises the same id from another manifest, the Add page
-// checks and applies the local update, setup returns to the Add page, the
-// installed row adds a second instance, and both rows are removed so the
-// seeded configuration is left unchanged for the checks that follow.
+// Covers the Add Provider page's aggregated installed-Providers section end to
+// end: a local manifest in the isolated portable fixture (no network, no
+// credentials) installs an instance, its saved manifest is bumped while a
+// conflicting local registry entry advertises the same id from another
+// manifest, the Add page checks and applies the local update through the
+// confirmation dialog, setup returns to the Add page, the aggregated card adds
+// a second account for the same saved manifest, and both accounts are removed
+// from the first-level Providers page so the seeded configuration is left
+// unchanged for the checks that follow.
 async function assertAddProviderInstalledSectionRoundTrip() {
   await openSettingsCategory("providers");
   const addProvider = await app.$(
@@ -209,7 +211,7 @@ async function assertAddProviderInstalledSectionRoundTrip() {
   await assertOnProviderSetupPage(e2eLocalManifestName);
 
   await clickProviderSetupBack();
-  await assertInstalledRowsOnAddPage([e2eLocalManifestId]);
+  await assertInstalledGroupOnAddPage([e2eLocalManifestId]);
 
   const installed = readE2eProviderFromConfig(e2eLocalManifestId);
   assert.equal(installed?.version, "1.0.0");
@@ -222,18 +224,53 @@ async function assertAddProviderInstalledSectionRoundTrip() {
   // unchanged, so the new manifest also ships a changed script.
   writeLocalManifestFixture(e2eLocalManifestUpdatedVersion, `${e2eLocalManifestUpdatedVersion} snapshot ready`);
   await clickByTestId("installed-providers-check-updates");
-  const applyUpdate = await byTestId(
-    `installed-provider-apply-update-${e2eLocalManifestId}`
+  // Re-query the card button on every poll: loading the installed manifests
+  // and the grouped cards can re-render the installed list, and a stale
+  // element handle must never decide whether the update action appeared.
+  await app.waitUntil(
+    async () => {
+      const button = await byTestId(
+        `installed-provider-apply-update-${e2eLocalManifestId}`
+      );
+      return (await button.isExisting()) && (await button.isDisplayed());
+    },
+    {
+      timeout: 20000,
+      timeoutMsg: "Add Provider update check did not offer the local manifest update"
+    }
   );
-  await applyUpdate.waitForDisplayed({
-    timeout: 20000,
-    timeoutMsg: "Add Provider update check did not offer the local manifest update"
-  });
-  await app.waitUntil(() => applyUpdate.isEnabled(), {
-    timeout: 10000,
-    timeoutMsg: "Add Provider update action did not become enabled"
-  });
+  await app.waitUntil(
+    async () => {
+      const button = await byTestId(
+        `installed-provider-apply-update-${e2eLocalManifestId}`
+      );
+      return (await button.isExisting()) && (await button.isEnabled());
+    },
+    {
+      timeout: 10000,
+      timeoutMsg: "Add Provider update action did not become enabled"
+    }
+  );
   await clickByTestId(`installed-provider-apply-update-${e2eLocalManifestId}`);
+  const applyDialog = await byTestId("apply-updates-dialog");
+  await applyDialog.waitForDisplayed({
+    timeout: 10000,
+    timeoutMsg: "Add Provider update action did not open the confirmation dialog"
+  });
+  assert.ok((await applyDialog.getText()).includes(e2eLocalManifestName));
+  await clickByTestId("cancel-apply-updates");
+  await app.waitUntil(
+    async () => !(await (await byTestId("apply-updates-dialog")).isExisting()),
+    {
+      timeout: 5000,
+      timeoutMsg: "Cancelling the update confirmation did not close the dialog"
+    }
+  );
+  assert.equal(readE2eProviderFromConfig(e2eLocalManifestId)?.version, "1.0.0");
+  await clickByTestId(`installed-provider-apply-update-${e2eLocalManifestId}`);
+  const confirmDialog = await byTestId("apply-updates-dialog");
+  await confirmDialog.waitForDisplayed({ timeout: 10000 });
+  await clickByTestId("confirm-apply-updates");
   await app.waitUntil(
     () => {
       const provider = readE2eProviderFromConfig(e2eLocalManifestId);
@@ -249,15 +286,14 @@ async function assertAddProviderInstalledSectionRoundTrip() {
   assert.equal(updated?.version, e2eLocalManifestUpdatedVersion);
   assert.equal(updated?.manifestUrl, e2eLocalManifestPath);
 
-  const updatedRow = await byTestId(`installed-provider-${e2eLocalManifestId}`);
-  await app.waitUntil(async () => (await updatedRow.getText()).includes(e2eLocalManifestUpdatedVersion), {
-    timeout: 10000,
-    timeoutMsg: "Add Provider row did not show the local manifest version"
-  });
-  const addAccount = await byTestId(
-    `installed-provider-add-account-${e2eLocalManifestId}`
+  await waitForInstalledGroupText(
+    e2eLocalManifestId,
+    e2eLocalManifestUpdatedVersion,
+    "Add Provider group did not show the local manifest version"
   );
-  await app.waitUntil(() => addAccount.isEnabled(), {
+  await app.waitUntil(async () => (
+    await byTestId(`installed-provider-add-account-${e2eLocalManifestId}`)
+  ).isEnabled(), {
     timeout: 10000,
     timeoutMsg: "Installed provider actions did not re-enable after applying the update"
   });
@@ -267,25 +303,39 @@ async function assertAddProviderInstalledSectionRoundTrip() {
 
   await clickProviderSetupBack();
   const secondInstanceId = `${e2eLocalManifestId}-2`;
-  await assertInstalledRowsOnAddPage([e2eLocalManifestId, secondInstanceId]);
+  await assertInstalledGroupOnAddPage([e2eLocalManifestId, secondInstanceId]);
 
+  // Removal and editing moved to the first-level Providers page; the Add page
+  // card only aggregates accounts for its saved manifest.
+  const backToSettings = await app.$(
+    '//section[@data-testid="add-provider-page"]//button[normalize-space(.)="Back to Settings"]'
+  );
+  await backToSettings.waitForDisplayed({ timeout: 10000 });
+  await app.execute((target) => {
+    target.scrollIntoView({ block: "center", inline: "nearest" });
+    target.click();
+  }, backToSettings);
+  await byTestId("providers-settings-section").then((section) =>
+    section.waitForDisplayed({ timeout: 10000 })
+  );
   for (const [providerId, providerName] of [
     [e2eLocalManifestId, e2eLocalManifestName],
     [secondInstanceId, `${e2eLocalManifestName} 2`]
   ]) {
-    await clickByTestId(`installed-provider-remove-${providerId}`);
+    await clickByTestId(`more-provider-${providerId}`);
+    await clickByTestId(`remove-provider-${providerId}`);
     const dialog = await app.$('[role="dialog"]');
     await dialog.waitForDisplayed({ timeout: 10000 });
     assert.ok((await dialog.getText()).includes(providerName));
     await clickByTestId("confirm-remove-provider");
     await app.waitUntil(
       async () => {
-        const row = await byTestId(`installed-provider-${providerId}`);
+        const row = await byTestId(`settings-provider-${providerId}`);
         return !(await row.isExisting());
       },
       {
         timeout: 10000,
-        timeoutMsg: `Removed Provider ${providerId} is still listed on the Add Provider page`
+        timeoutMsg: `Removed Provider ${providerId} is still listed on the Providers page`
       }
     );
   }
@@ -297,16 +347,8 @@ async function assertAddProviderInstalledSectionRoundTrip() {
     "e2e-remote-setup"
   ]);
 
-  const backToSettings = await app.$(
-    '//section[@data-testid="add-provider-page"]//button[normalize-space(.)="Back to Settings"]'
-  );
-  await backToSettings.waitForDisplayed({ timeout: 10000 });
-  await app.execute((target) => target.click(), backToSettings);
-  await byTestId("providers-settings-section").then((section) =>
-    section.waitForDisplayed({ timeout: 10000 })
-  );
   await openOverview();
-  console.log("Local manifest install, saved-source update, add account, and removal passed");
+  console.log("Local manifest install, saved-source update, grouped add account, and first-level removal passed");
 }
 
 async function assertOnProviderSetupPage(providerName) {
@@ -336,14 +378,60 @@ async function clickProviderSetupBack() {
   }, back);
 }
 
-async function assertInstalledRowsOnAddPage(providerIds) {
+async function assertInstalledGroupOnAddPage(providerIds) {
   const addPage = await byTestId("add-provider-page");
   await addPage.waitForDisplayed({ timeout: 10000 });
-  for (const providerId of providerIds) {
-    const row = await byTestId(`installed-provider-${providerId}`);
-    await row.waitForDisplayed({ timeout: 10000 });
-    assert.ok((await row.getText()).includes(e2eLocalManifestName));
+  const firstId = providerIds[0];
+  const expectedCount = providerIds.length === 1 ? "1 account" : `${providerIds.length} accounts`;
+  // Poll fresh handles: the installed cards are groups derived from the
+  // selected manifests and source attribution, so loading that data can
+  // re-render (or briefly replace) the card before its title and account
+  // count settle. Reading a previously captured element would go stale.
+  await app.waitUntil(
+    async () => {
+      try {
+        const group = await byTestId(`installed-provider-${firstId}`);
+        if (!(await group.isExisting())) {
+          return false;
+        }
+        const text = await group.getText();
+        return text.includes(e2eLocalManifestName) && text.includes(expectedCount);
+      } catch {
+        return false;
+      }
+    },
+    {
+      timeout: 10000,
+      timeoutMsg: `Add Provider group did not aggregate ${expectedCount} under ${firstId}`
+    }
+  );
+  // Accounts sharing a saved manifest collapse into the first account's card;
+  // the later instances must not render their own installed rows.
+  for (const providerId of providerIds.slice(1)) {
+    const extraCard = await byTestId(`installed-provider-${providerId}`);
+    assert.equal(
+      await extraCard.isExisting(),
+      false,
+      `Account ${providerId} must be aggregated into the ${firstId} card on the Add Provider page`
+    );
   }
+}
+
+async function waitForInstalledGroupText(firstId, expected, timeoutMsg) {
+  await app.waitUntil(
+    async () => {
+      try {
+        const group = await byTestId(`installed-provider-${firstId}`);
+        if (!(await group.isExisting())) {
+          return false;
+        }
+        return (await group.getText()).includes(expected);
+      } catch {
+        return false;
+      }
+    },
+    { timeout: 10000, timeoutMsg }
+  );
 }
 
 async function logConfigStorageDiagnostics() {

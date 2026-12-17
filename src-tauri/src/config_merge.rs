@@ -636,6 +636,7 @@ fn merge_provider(
         env_vars: base_env,
         setup_state: base_state,
         setup_last_tested_at: base_tested,
+        install_source: base_install_source,
     } = base
     else {
         unreachable!("ProviderConfig only has the remote variant")
@@ -666,6 +667,7 @@ fn merge_provider(
         env_vars: next_env,
         setup_state: next_state,
         setup_last_tested_at: next_tested,
+        install_source: next_install_source,
     } = next
     else {
         unreachable!("ProviderConfig only has the remote variant")
@@ -696,6 +698,7 @@ fn merge_provider(
         env_vars: current_env,
         setup_state: current_state,
         setup_last_tested_at: current_tested,
+        install_source: current_install_source,
     } = current
     else {
         unreachable!("ProviderConfig only has the remote variant")
@@ -864,6 +867,22 @@ fn merge_provider(
             &path("setupLastTestedAt"),
             notes,
         ),
+        // Command-owned origin: installs, migrations and the startup/merge
+        // recovery write it on disk; a renderer draft must not clear or replace
+        // it. Keeping the persisted value lets a save that removes a registry
+        // source retain the source attribution already recovered for accounts.
+        // A draft that already carries the persisted origin (for example a
+        // recovery the renderer showed before this save) is not a conflict.
+        install_source: if next_install_source == current_install_source
+            || next_install_source == base_install_source
+        {
+            current_install_source.clone()
+        } else {
+            notes
+                .warnings
+                .push(format!("{} 由其他操作更新，已保留最新值", path("installSource")));
+            current_install_source.clone()
+        },
     };
 
     // Changing any binding invalidates the previous verification.
@@ -921,6 +940,7 @@ mod tests {
                 .collect(),
             setup_state: ProviderSetupState::Ready,
             setup_last_tested_at: Some("2026-11-01T00:00:00Z".to_string()),
+            install_source: None,
         }
     }
 

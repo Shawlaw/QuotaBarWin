@@ -28,6 +28,7 @@ mod provider_cache_generation;
 mod provider_error;
 mod provider_execution;
 mod provider_op_lock;
+mod provider_origin;
 mod provider_secret_commands;
 mod provider_setup;
 mod proxy;

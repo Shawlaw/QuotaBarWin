@@ -10,7 +10,7 @@ import type {
   RefreshView,
   RemoteProviderConfig,
 } from "./types";
-import type { AppUpdateInfo } from "./lib/api";
+import type { AppUpdateInfo, UpdateInfo } from "./lib/api";
 import { parseRefreshView } from "./lib/refreshView";
 import { refreshViewStore } from "./lib/refreshViewStore";
 import pendingFixture from "../fixtures/expected/refresh-view/01-pending.json";
@@ -254,7 +254,7 @@ const mocks = vi.hoisted(() => {
       available: false,
       newChecksum: null,
     })),
-    checkRemoteUpdates: vi.fn(async () => []),
+    checkRemoteUpdates: vi.fn(async (): Promise<UpdateInfo[]> => []),
     checkAppUpdate: vi.fn(async () => ({
       configured: true,
       currentVersion: "1.0.0",
@@ -818,6 +818,99 @@ test("settings button returns from the provider catalog to the main settings pag
   expect(screen.getByTestId("providers-settings-section")).toBeInTheDocument();
 });
 
+test("settings_provider_updates_report_partial_failures_and_retry_through_the_app", async () => {
+  const config = buildTwoProviderConfig();
+  const updateA = "https://example.test/remote-a/provider.json";
+  const updateB = "https://example.test/remote-b/provider.json";
+  mocks.getConfig.mockResolvedValue(config);
+  mocks.refreshView.current = idleView(buildTwoProviderSnapshot());
+  mocks.checkRemoteUpdates
+    .mockResolvedValueOnce([
+      {
+        id: "remote-a",
+        available: true,
+        newChecksum: "sha256:new-a",
+        updateManifestUrl: updateA,
+        currentVersion: "1.0.0",
+        newVersion: "1.1.0",
+        checkedAt: "2026-06-18T09:00:00Z",
+      },
+      {
+        id: "remote-b",
+        available: false,
+        newChecksum: null,
+        updateManifestUrl: null,
+        error: "Provider manifest could not be fetched",
+      },
+    ])
+    .mockResolvedValueOnce([
+      {
+        id: "remote-a",
+        available: false,
+        newChecksum: null,
+        updateManifestUrl: null,
+        currentVersion: "1.0.0",
+        newVersion: "1.0.0",
+        checkedAt: "2026-06-18T09:05:00Z",
+      },
+      {
+        id: "remote-b",
+        available: true,
+        newChecksum: "sha256:new-b",
+        updateManifestUrl: updateB,
+        currentVersion: "1.0.0",
+        newVersion: "1.1.0",
+        checkedAt: "2026-06-18T09:05:00Z",
+      },
+    ]);
+
+  render(<App />);
+
+  expect(await screen.findByText("Remote A")).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Check Updates" }));
+
+  // The first-level entry checks the saved manifests with no add-page flag,
+  // keeps the healthy account's update, and marks only the failed account.
+  expect(
+    await screen.findByText("1 update(s) available, 1 account check(s) failed"),
+  ).toBeInTheDocument();
+  expect(mocks.checkRemoteUpdates.mock.calls[0]).toEqual([]);
+  expect(screen.getByTestId("apply-provider-update-remote-a")).toBeInTheDocument();
+  expect(screen.queryByTestId("apply-provider-update-remote-b")).toBeNull();
+  const failure = screen.getByTestId("provider-update-error-remote-b");
+  expect(failure).toHaveTextContent("Failed to check updates");
+  expect(failure).toHaveAttribute("title", "Provider manifest could not be fetched");
+
+  // Applying the healthy account uses its checked manifest address.
+  fireEvent.click(screen.getByTestId("apply-provider-update-remote-a"));
+  await waitFor(() =>
+    expect(mocks.applyRemoteUpdate).toHaveBeenCalledWith("remote-a", updateA),
+  );
+  expect(await screen.findByText("Update applied")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.queryByTestId("apply-provider-update-remote-a")).toBeNull(),
+  );
+
+  // The next check retries the failed account; its error clears and its update
+  // becomes applicable with its own checked address.
+  fireEvent.click(screen.getByRole("button", { name: "Check Updates" }));
+  expect(await screen.findByText("1 update(s) available")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.queryByTestId("provider-update-error-remote-b")).toBeNull(),
+  );
+  expect(mocks.checkRemoteUpdates.mock.calls[1]).toEqual([]);
+  expect(screen.getByTestId("apply-provider-update-remote-b")).toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("apply-provider-update-remote-b"));
+  await waitFor(() =>
+    expect(mocks.applyRemoteUpdate).toHaveBeenNthCalledWith(2, "remote-b", updateB),
+  );
+  expect(await screen.findByText("Update applied")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.queryByTestId("apply-provider-update-remote-b")).toBeNull(),
+  );
+});
+
 test("provider setup test result fills an otherwise empty overview snapshot", () => {
   const config: AppConfig = {
     schemaVersion: 17,
@@ -1363,7 +1456,7 @@ test("config_change_drops_the_old_account_row_and_a_late_older_envelope_resurrec
   // fixture 05 (A's credentials changed → generation 2, rows dropped, queued).
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   fireEvent.click(await screen.findByTestId("edit-provider-fixture-b"));
-  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Fixture B renamed" } });
+  fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "Fixture B renamed" } });
   mocks.getRefreshView.mockResolvedValue(revision7);
   fireEvent.click(screen.getByTestId("save-settings-button"));
 

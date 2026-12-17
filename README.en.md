@@ -67,7 +67,7 @@ The QuotaBarWin release package does not include your account credentials and do
 
 **Security notice: only install and use Providers you trust. `builtin-js` can access only manifest-declared environment values, files, and network origins; external-runtime Providers run with the permissions of their own runtime. Project-maintained Providers bundled with the release only read the credentials you enter and save for them; you never have to install the ones you do not need, and installed ones can be removed in Settings.**
 
-The release package embeds the project-maintained Provider scripts in the executable. First launch is equivalent to having fetched the `main` registry above once: opening the **Add Provider** page lists every embedded Provider offline, and clicking **Install / Add account** walks you through the guided setup — no network access or manual refresh needed first; upgrades add newly embedded Providers to that catalog automatically. Updates for installed Providers are still checked and applied manually from the `main` registry. Bundled Providers: Kimi Coding Usage, BigModel Coding Plan, Codex Usage, OpenCode Go, DeepSeek Balance, and 光阴似箭 (Time Flies).
+The executable includes the project-maintained Provider scripts. With the default source enabled, you can browse and install bundled Providers offline the first time you open **Add Provider**. App upgrades add newly bundled Providers to that catalog. For installed accounts, check and apply updates manually using each account’s saved manifest address. The table below lists all bundled Providers.
 
 The same guide is available in the app at any time: **Settings → "Open guide" at the bottom of the navigation rail** opens it in the system browser (the page is bilingual with a built-in language switch).
 
@@ -97,14 +97,13 @@ The QuotaBarWin-maintained Providers currently include these manifests; release 
 
 Release packages already embed the project-maintained Providers: the first launch materializes them into the add-provider catalog, so they are ready to install offline.
 
-The **Installed providers** section at the top of **Add Provider** lists every installed instance, including those installed from a local manifest or manifest URL. Here you can configure Providers, add accounts, check for and apply updates, and remove Providers. Click **Save** after changing an instance’s enabled checkbox.
+Manage individual accounts in **Settings → Providers**. You can rename, configure, enable, disable, reorder, or remove an account. Renaming affects only that account. **Add Provider** groups accounts by source and manifest address. Each card shows the Provider name, source, version, and account count.
 
-1. Open **Settings → Providers → Add Provider**, pick the Provider you want, and click **Install** (or **Add account**) to enter its account and credentials.
-2. To add another Provider, or another account for an existing one, open **Settings → Providers → Add Provider** again.
-3. The Add page loads the QuotaBarWin-maintained Provider source by default. If the list is empty, open **Manage Source** and paste the registry URL above. The first load and every explicit **Refresh List** action download the registry, manifests, and provider scripts, then retain the successfully validated content in a local cache.
-4. Later visits prefer the last successfully cached catalog and show its cache time instead of checking for a newer version online. Click **Refresh List** when you want new upstream content. A failed refresh keeps the previous cached list. Catalog installs and **Add account** on catalog cards both prefer this cache, so either action can continue while offline after a successful cache download.
-5. Click **Install** on the Provider you want. The app opens that account's setup form, and the new instance starts disabled. Click **Done** or go back from setup to see it on the **Add Provider** page.
-6. If you already have a manifest URL or local path, enter it under **Custom install**. When you click **Add account** under **Installed providers**, the app uses the saved manifest address and prefers a catalog cache entry for that same address when available.
+1. Open **Settings → Providers → Add Provider**. Search or filter available Providers by source. Click **Install** to open setup. New accounts start disabled. Use **Custom install** for a manifest URL or local path.
+2. Under **Installed providers**, click **Add account** to create another independent account. You can install Providers with the same ID from different sources when their manifest addresses differ.
+3. Open **Manage Sources** to add, test, disable, or remove a registry, then click **Save**. Removing a registry preserves accounts, credentials, and installed scripts. You can restore a trusted registry or link a Provider to another source. Review the source, version, permissions, and affected accounts before switching. The new script can read those accounts’ credentials.
+4. Refresh one registry or use the page header to refresh all enabled registries and check for account updates together. A failed refresh preserves the last validated catalog for offline use. Only a successful online refresh can confirm a delisting. Older accounts without a unique source match may need confirmation.
+5. Update checks use each account’s saved manifest address. Manual checks may still contact that address after registry removal. A changed script checksum also triggers an update notice at the same version. Apply updates for a Provider’s eligible accounts together on the Add page or individually under **Settings → Providers**. Matching names or IDs in other registries never trigger an automatic source switch.
 
 ### 4. Configure Credentials
 
@@ -136,7 +135,7 @@ Use **Settings → Advanced → Network proxy → Test proxy** to test the curre
 
 ### 6. Multiple Accounts
 
-Find the same Provider in the recommended catalog or under **Installed providers** and click **Add account**. Each new account gets its own Provider instance and managed secret directory. Advanced users can keep their own `${secret:...}` / `${env:...}` / `${file:...}` mappings.
+Find the Provider under **Installed providers** and click **Add account**. Each new account gets its own Provider instance and managed secret directory. Advanced users can keep their own `${secret:...}` / `${env:...}` / `${file:...}` mappings.
 
 ### 7. Save And View
 

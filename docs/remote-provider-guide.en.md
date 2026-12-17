@@ -5,11 +5,11 @@ Default documentation is Simplified Chinese:
 
 Remote providers let you install quota providers from a hosted manifest + script, without bundling them into the app. This is useful for third-party providers, rapid iteration, or sharing provider configurations across machines.
 
-Release packages also embed the project-maintained provider scripts in the executable and use GitHub `main` as the update source. The first launch is equivalent to having fetched the `main` registry once: the add-provider page lists every embedded Provider offline for install-and-setup, and upgrades add newly embedded Providers to that catalog automatically without touching installed ones. Later provider updates from `main` are still checked and applied manually in Settings.
+The executable includes the project-maintained provider scripts. With the default source enabled, open **Add Provider** to browse and install them offline. App upgrades add missing bundled providers to the catalog. For installed accounts, check for and apply updates manually.
 
 ## How it works
 
-1. You provide a registry URL or local file path (`registry.json`) that lists one or more providers. Both `https://` and `file://` URLs, as well as plain local paths like `C:\Providers\registry.json`, are supported.
+1. Open **Settings → Providers → Add Provider → Manage Sources** to add, test, and save one or more registries (`registry.json`). Supported locations include `https://` and `file://` URLs and local paths such as `C:\Providers\registry.json`.
 2. QuotaBarWin reads the registry, fetches each referenced provider manifest, verifies optional checksums, and downloads the source scripts.
 3. Each script is cached locally and executed with its declared runtime. `builtin-js`
    uses the app's embedded QuickJS and needs no user-installed Node.js; `node`,
@@ -28,14 +28,11 @@ variables; the project-wide proxy is only a fallback when that value is absent.
 ## Install from a manifest URL or local path
 
 Open **Settings → Providers → Add Provider**, enter the raw URL or local path of `provider.json`
-under **Custom install**, and click **Install Provider**. The app opens account setup. When you
-return, the new instance appears under **Installed providers**, where you can configure it,
-add accounts, check for and apply updates, or remove it.
+under **Custom install**, and click **Install Provider**. The app opens account setup. Use **Settings → Providers** to configure, rename, enable, disable, reorder, or remove individual accounts.
 
-When you check for or apply updates under **Installed providers**, the app reads each instance’s
-saved manifest address. **Add account** also uses the saved address and prefers a catalog cache
-entry for that address when available. If the local manifest has moved, enter its new path under
-**Custom install** to add an account.
+**Installed providers** groups accounts by source and manifest address and uses the manifest’s `displayName` as the heading. Click **Add account** to reuse that manifest for an independent account. Providers with the same ID from different sources can be installed separately when their manifest addresses differ.
+
+Disabling or removing a registry keeps accounts, credentials, and scripts intact. Manual update checks may still contact the original manifest address. You can restore a source or use **Re-link source** to select a trusted manifest with the same ID. Review the affected accounts, old and new sources, versions, and permissions before confirming. The new script may read those accounts’ credentials. When the source is ambiguous, the app asks for confirmation and never switches sources based on ID alone.
 
 ## Manifest format (`provider.json`)
 
@@ -97,7 +94,7 @@ Field descriptions:
 | `permissions` | no | Informational for external runtimes; an enforced capability boundary for `builtin-js`. See the next section for its syntax. |
 | `defaultConfig` | no | Default local provider config written during first install, such as `name`, `timeoutSeconds`, `notificationsEnabled` (the event-notification opt-out, default `true`; display-only providers may declare `false`, and the user can still change it after install), `showInScreenshot` (the tray-screenshot opt-out, default `true`; providers whose quota details should stay out of captures may declare `false`, and the user can still change it after install), `visibleWindowIds`, `windowLabelOverrides`, and `envVars`. Provider updates do not overwrite user edits. |
 | `parameters` | no | Structured parameters shown in Settings. Each item may include `name`, `label`, `kind`, `required`, `defaultValue`, `placeholder`, `description`, `options`, `helpUrl`, and `advanced`. Do not include real credentials. |
-| `checksums.source` | no | SHA-256 checksum of the source file. Required for update checks and verification. Format: `sha256:<hex>`. Update detection is checksum-first; a higher `version` also marks an update as available when the source is unchanged, but it never replaces checksum verification. |
+| `checksums.source` | no | SHA-256 of the script in `sha256:<hex>` format. Required to check for and apply updates. The registry’s `providers[].checksum` verifies the manifest and cannot replace the script checksum. |
 
 ### Guided setup fields
 
@@ -972,17 +969,18 @@ See [`examples/remote-providers/`](../examples/remote-providers) for complete sa
 - `codex-usage` — ChatGPT/Codex 5h and weekly usage via `~/.codex/auth.json` by default, with optional `CODEX_ACCESS_TOKEN`, `CODEX_ACCOUNT_ID`, or `CODEX_AUTH_FILE` env var overrides. Supports runtime proxy injection via `QBWIN_PROXY_URL`.
 - `opencode-go` — OpenCode Go subscription 5-hour, weekly, and monthly quota via `OPENCODE_GO_API_KEY`; the endpoint reports percentages only.
 - `deepseek-balance` — DeepSeek pay-as-you-go balance via `${secret:DEEPSEEK_API_KEY}` plus optional local balance display settings.
+- `commandcode` — Command Code subscription limits and monthly balance using `COMMANDCODE_API_KEY` or the local CLI login.
 - `time-flies` — Local timezone and current time; no credentials required.
 
 To host your own, upload a directory containing `provider.json` + the source file, then install it from its raw `provider.json` URL or a local path as described in [Install from a manifest URL or local path](#install-from-a-manifest-url-or-local-path).
 
 ## Updating a remote provider
 
-If the manifest contains `checksums.source`, QuotaBarWin can detect when the source file changes. Settings shows the installed version, install time, update time, and last check time:
+In **Add Provider**, click **Refresh list and check for updates** to refresh enabled sources and check each account’s saved manifest address. If one source fails, its last validated catalog remains available and other sources can still refresh. Only a successful online refresh can confirm a delisting or an address change.
 
-- **Manual update**: use the "Check Updates" / "Apply Update" buttons in Settings. The install-time auto-update preference is recorded, but this version does not download or apply Provider updates in the background.
+Under **Installed providers**, apply updates to all eligible accounts in a group, or use **Settings → Providers** to check and update accounts individually. The app never upgrades provider scripts in the background.
 
-If `checksums.source` is missing, updates must be applied by removing and re-adding the provider.
+The new manifest must include `checksums.source`. If it is missing, ask the maintainer to add it and retry. A higher version or a changed script checksum at the same version triggers an update. When versions are comparable, the app skips downgrades. For manifest-only changes, raise `version`.
 
 ### App-version compatibility
 

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>QuotaBarWin 远程 Provider 指南 / Remote Provider Guide</title>
+    <title>QuotaBarWin 远程提供方指南 / Remote 提供方 Guide</title>
     <style>
       :root {
         color: #1f2937;
@@ -183,9 +183,9 @@
     <main>
       <article data-language="zh-CN">
         <header>
-          <h1>远程 Provider 指南</h1>
+          <h1>远程提供方指南</h1>
           <p class="lead">
-            通过托管的 manifest 和脚本安装额度 Provider，无需把 Provider 打包进主程序。
+            通过托管的 manifest 和脚本安装额度提供方，无需把提供方查询逻辑打包进主程序。
           </p>
           <nav class="language-switch" aria-label="文档语言">
             <a href="#zh-CN" data-language-link="zh-CN" aria-current="true">中文</a>
@@ -196,27 +196,54 @@
         <section>
           <h2>工作方式</h2>
           <ol>
-            <li>在设置页提供 registry URL 或本地路径，例如 <code>registry.json</code>。</li>
-            <li>QuotaBarWin 读取 registry，拉取每个 Provider manifest，校验可选 checksum，并下载 source script。</li>
-            <li>脚本会缓存到本机，并使用 manifest 声明的 runtime 执行，例如 <code>node</code>、<code>python</code>、<code>pwsh</code>、<code>bash</code> 或绝对路径。</li>
-            <li>每次刷新时，QuotaBarWin 运行缓存脚本，并把 stdout 解析为标准额度窗口。</li>
+            <li>在「设置 → 提供方 → 添加提供方 → 管理来源」中添加、测试并保存一个或多个目录（<code>registry.json</code> 的 URL 或本地路径）。</li>
+            <li>QuotaBarWin 读取 registry，拉取每个提供方 manifest，校验可选 checksum，并下载 source script。</li>
+            <li>脚本会缓存到本机。<code>builtin-js</code> 用内置 QuickJS 执行，不需要 Node.js；其他 runtime 可为 <code>node</code>、<code>python</code>、<code>pwsh</code>、<code>bash</code> 或绝对路径。项目维护的提供方脚本全部使用 <code>builtin-js</code>，普通用户无需安装任何运行时。</li>
+            <li>每次刷新时，QuotaBarWin 运行缓存脚本，并归一化为标准额度窗口。</li>
           </ol>
+          <p>启用默认来源时，可在「添加提供方」中离线浏览内置脚本，按需安装。升级应用会补充目录中缺少的内置提供方。使用「自定义安装」可直接填写 <code>provider.json</code> 的 URL 或本地路径。</p>
+          <p>「已安装提供方」按来源和清单地址归组，标题取自清单。点击「添加账号」可使用同一清单添加独立账号。在「设置 → 提供方」中逐个改名、配置、启停、排序或移除账号。</p>
+          <p>停用或移除来源会保留账号、凭据和脚本。手动检查更新仍可能访问原清单地址。可以恢复来源，也可以选择「重新关联」。新脚本可能读取已有凭据，确认前请核对新旧来源、版本、权限和受影响的账号。应用不会仅凭相同 ID 自动切换来源。</p>
+          <p>同一个 manifest 可以安装多次，用于查询同一提供方的多个账号。QuotaBarWin 会生成 <code>kimi-coding</code>、<code>kimi-coding-2</code> 这类稳定的本地提供方 id。</p>
         </section>
 
         <section>
           <h2>Manifest 格式</h2>
           <p>将 manifest 保存为 <code>provider.json</code>，并放在 source script 旁。</p>
           <pre>{
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "kimi-coding",
   "displayName": "Kimi Coding Usage",
-  "version": "1.0.0",
+  "version": "1.2.0",
+  "minAppVersion": "1.1.0",
   "description": "Kimi coding quota usage via remote provider script.",
-  "runtime": "node",
-  "entry": "provider.cjs",
+  "runtime": "builtin-js",
+  "entry": "provider.js",
   "requiredEnvVars": ["KIMI_API_KEY"],
   "output": "provider-snapshot-v1",
-  "permissions": ["env:KIMI_API_KEY"],
+  "permissions": ["env:KIMI_API_KEY", "net:https://api.kimi.com"],
+  "defaultConfig": {
+    "name": "Kimi",
+    "visibleWindowIds": ["300-minute", "usage"],
+    "windowLabelOverrides": {
+      "300-minute": "5小时限",
+      "usage": "周限"
+    },
+    "envVars": {
+      "KIMI_API_KEY": "${secret:KIMI_API_KEY}"
+    }
+  },
+  "parameters": [
+    {
+      "name": "KIMI_API_KEY",
+      "label": "Kimi API Key",
+      "kind": "secret",
+      "required": true,
+      "defaultValue": "${secret:KIMI_API_KEY}",
+      "description": "Kimi coding quota API token.",
+      "helpUrl": "https://provider.example.com/api-keys"
+    }
+  ],
   "checksums": {
     "source": "sha256:&lt;hex&gt;"
   }
@@ -226,22 +253,28 @@
               <tr><th>字段</th><th>必填</th><th>说明</th></tr>
             </thead>
             <tbody>
-              <tr><td><code>schemaVersion</code></td><td>是</td><td>必须为 <code>1</code>。</td></tr>
-              <tr><td><code>id</code></td><td>是</td><td>唯一 Provider id，不能与已有 Provider 冲突。</td></tr>
+              <tr><td><code>schemaVersion</code></td><td>是</td><td><code>1</code> 是旧格式；当前版本仍可加载已缓存的 schema 1 <code>builtin-js</code> 脚本完成升级，但远程安装或更新必须使用 <code>2</code>，让旧本体在下载脚本前安全拒绝更新。</td></tr>
+              <tr><td><code>id</code></td><td>是</td><td>稳定 manifest id。重复安装同一 manifest 时，QuotaBarWin 会生成不冲突的本地提供方 id。</td></tr>
               <tr><td><code>displayName</code></td><td>是</td><td>UI 中显示的人类可读名称。</td></tr>
               <tr><td><code>version</code></td><td>否</td><td>设置页显示的人类可读版本号；缺省时显示短 checksum。</td></tr>
-              <tr><td><code>runtime</code></td><td>是</td><td>执行 <code>entry</code> 的 runtime，可为命令名或绝对路径。</td></tr>
+              <tr><td><code>minAppVersion</code></td><td>schema 2 是</td><td>最低 QuotaBarWin SemVer 版本，不带 <code>v</code> 前缀，例如 <code>1.1.0</code>。</td></tr>
+              <tr><td><code>runtime</code></td><td>是</td><td><code>builtin-js</code> 使用内置 QuickJS；也可为外部命令名或绝对路径。</td></tr>
               <tr><td><code>entry</code></td><td>是</td><td>Source 文件。相对路径按 manifest 所在位置解析。</td></tr>
               <tr><td><code>requiredEnvVars</code></td><td>否</td><td>脚本需要的环境变量。</td></tr>
               <tr><td><code>output</code></td><td>是</td><td>当前使用 <code>provider-snapshot-v1</code>。</td></tr>
-              <tr><td><code>checksums.source</code></td><td>否</td><td>Source SHA-256。启用安全 auto-update 时需要；<code>version</code> 只用于展示，不替代 checksum。</td></tr>
+              <tr><td><code>defaultConfig</code></td><td>否</td><td>首次安装时写入本地 provider 配置的默认值。后续更新不会覆盖用户修改。</td></tr>
+              <tr><td><code>parameters</code></td><td>否</td><td>用于生成安装后结构化配置表单。字段可包含 <code>name</code>、<code>label</code>、<code>kind</code>、<code>required</code>、<code>defaultValue</code>、<code>placeholder</code>、<code>description</code>、<code>options</code>、<code>helpUrl</code> 和 <code>advanced</code>；不要包含真实凭据。</td></tr>
+              <tr><td><code>checksums.source</code></td><td>否</td><td>脚本的 SHA-256。检查和应用更新时必需，清单校验值不能替代它。</td></tr>
             </tbody>
           </table>
+          <h3>向导式配置字段</h3>
+          <p><code>secret</code> 字段显示为密码框，<code>string</code>、<code>number</code> 和 <code>select</code> 分别显示对应输入控件。<code>helpUrl</code> 用于提供获取 API Key 或参数说明的外部链接；<code>advanced: true</code> 会把可选、代理或诊断字段默认收进高级设置。</p>
+          <p>新实例以“待配置”、停用状态安装。用户点击“保存并测试”后，宿主把 secret 写入实例隔离的本地文件，主配置只保存引用；测试复用正式提供方 runner，成功后自动启用。第三方旧 manifest 没有 <code>parameters</code> 时仍可使用原始 <code>envVars</code> 编辑器。</p>
         </section>
 
         <section>
           <h2>Registry 格式</h2>
-          <p>Registry 可以用一个 URL 安装多个 Provider。</p>
+          <p>Registry 可以用一个 URL 安装多个提供方。</p>
           <pre>{
   "schemaVersion": 1,
   "providers": [
@@ -258,8 +291,34 @@
         </section>
 
         <section>
+          <h2>内置 JavaScript runtime（<code>builtin-js</code>）</h2>
+          <p><code>builtin-js</code> 不需要安装 Node.js。新发布或远程更新的 manifest 必须使用 <code>schemaVersion: 2</code> 并声明 <code>minAppVersion</code>；入口是 <code>.js</code>，必须定义同步的 <code>main(qb)</code> 并直接返回 <code>provider-snapshot-v1</code> 对象；不要使用 <code>console.log</code>、stdout 或 <code>process.exit</code>。</p>
+          <pre>function main(qb) {
+  const token = qb.env.get("EXAMPLE_API_TOKEN");
+  const response = qb.http.request("https://api.example.com/usage", {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  qb.log({ level: "info", stage: "snapshot.ready", message: "Usage loaded" });
+  return { status: "ok", updatedAt: qb.now(), windows: [] };
+}</pre>
+          <table>
+            <thead><tr><th>API</th><th>需要的 permission</th><th>边界</th></tr></thead>
+            <tbody>
+              <tr><td><code>qb.env.get</code> / <code>getOptional</code></td><td><code>env:NAME</code> 或 <code>env-prefix:PREFIX_</code></td><td>读取已配置变量；<code>getOptional</code> 未配置时返回 null。</td></tr>
+              <tr><td><code>qb.fs.readText</code></td><td><code>fs:路径</code> 或 <code>fs:env:NAME</code></td><td>只读 UTF-8，规范化实际路径后拒绝未授权访问。</td></tr>
+              <tr><td><code>qb.http.request</code></td><td><code>net:http</code>、<code>net:https</code> 或精确 origin</td><td>同步请求，返回 <code>{status, ok, body}</code>；代理与超时由宿主处理。</td></tr>
+              <tr><td><code>qb.now</code>、<code>qb.timezone</code>、<code>qb.log</code>、<code>qb.meta</code></td><td>无</td><td>通用时间、结构化日志和只读提供方元信息。</td></tr>
+            </tbody>
+          </table>
+          <p>可用同步 JavaScript、Date、JSON、RegExp、Map 和 Set。没有 Promise、import、require、Node/Bun/Deno API、process、console、子进程、任意 socket、任意文件访问或动态加载；内存 16 MiB、JS 栈 512 KiB，并受提供方 <code>timeoutSeconds</code> 限制。<code>QBWIN_</code> 是保留前缀，不能授予 env/file 访问；元信息用 <code>qb.meta</code>，代理由 <code>qb.http</code> 自动使用。URL、鉴权格式和响应解析仍属于提供方脚本，不属于平台。</p>
+          <p>更新前会校验 schema 与最低版本。本体版本不足时不会改写缓存、配置或旧脚本；只支持 schema 1 的旧版应用也会在下载新 source 前拒绝 schema 2 manifest，避免更新造成提供方不可运行。当前版本仍可运行已缓存的 schema 1 <code>builtin-js</code> 提供方，但不会远程安装或更新这类旧 manifest。</p>
+        </section>
+
+        <section>
           <h2>Source Script 输出协议</h2>
-          <p>脚本必须向 stdout 输出一个 JSON 对象。诊断信息请写 stderr。</p>
+          <p>外部 runtime 脚本必须向 stdout 输出一个 JSON 对象，诊断写 stderr。<code>builtin-js</code> 从 <code>main(qb)</code> 直接返回同形状对象，并通过 <code>qb.log()</code> 写日志。</p>
+          <p><code>id</code>、<code>name</code> 和 <code>source</code> 可以省略；即使脚本提供，QuotaBarWin 也会优先使用本地安装配置中的提供方 id 和名称，以支持多账号实例。</p>
           <pre>{
   "status": "ok",
   "updatedAt": "2026-06-12T10:00:00.000Z",
@@ -289,28 +348,87 @@
         <section>
           <h2>本地配置与 Secret</h2>
           <p>
-            远程脚本不应该包含凭据。脚本读取 <code>process.env.NAME</code>，QuotaBarWin 会把配置中的 env vars 注入子进程。
+            远程脚本不应该包含凭据。外部 runtime 读取 <code>process.env.NAME</code>；<code>builtin-js</code> 使用受 permission 约束的 <code>qb.env.get("NAME")</code>。
           </p>
-          <pre>{
-  "kind": "remote",
-  "id": "kimi-coding",
-  "envVars": {
-    "KIMI_API_KEY": "${secret:KIMI_API_KEY}"
-  }
-}</pre>
           <p>
-            <code>${secret:NAME}</code> 会优先读取 <code>&lt;config-dir&gt;/secrets/NAME.txt</code>，找不到时回退到环境变量 <code>NAME</code>。
+            普通用户在安装后的结构化表单中填写凭据并点击“保存并测试”即可。应用会把 secret 自动写入：
           </p>
+          <pre>&lt;config-dir&gt;/secrets/providers/&lt;provider-instance-id&gt;/&lt;parameter-name&gt;.txt</pre>
+          <p>
+            对应 <code>envVars</code> 只保存 <code>${secret:providers/&lt;provider-instance-id&gt;/&lt;parameter-name&gt;}</code>。已保存的 secret 不会回传或回显。该文件是本地明文而非系统凭据存储，会随便携目录复制，请保护配置目录。
+          </p>
+          <p>高级兼容模式仍支持旧 <code>${secret:NAME}</code>、<code>${env:NAME}</code>、<code>${file:C:\path\secret.txt}</code>、明文值和原始 <code>envVars</code>。升级不会强制迁移这些配置。</p>
         </section>
 
         <section>
           <h2>实现示例：Zhipu / BigModel</h2>
           <p>
             以下示例调用 Zhipu / BigModel quota endpoint，并输出 <code>provider-snapshot-v1</code>。
-            它们都从 <code>BIGMODEL_API_KEY</code> 读取 API key。
+            它们都从 <code>BIGMODEL_API_KEY</code> 读取 API key。项目维护的提供方均使用 <code>builtin-js</code>，
+            推荐新提供方也走这条路（用户零依赖）；随后的外部 runtime 示例供兼容参考。
           </p>
 
-          <h3>Node.js</h3>
+          <h3>内置 JavaScript（<code>builtin-js</code>，推荐）</h3>
+          <p>
+            manifest 需声明 <code>schemaVersion: 2</code>、<code>minAppVersion</code>、<code>permissions</code>
+            （如 <code>env:BIGMODEL_API_KEY</code>、<code>net:https://open.bigmodel.cn</code>），完整字段见上文 manifest 格式。
+            脚本入口是 <code>.js</code>，定义同步 <code>main(qb)</code> 并直接返回快照对象：
+          </p>
+          <pre>function main(qb) {
+  const token = qb.env.get("BIGMODEL_API_KEY");
+  const response = qb.http.request(
+    "https://open.bigmodel.cn/api/monitor/usage/quota/limit",
+    { headers: { Authorization: "Bearer " + token } }
+  );
+  if (!response.ok) {
+    throw new Error("BigModel quota request failed with " + response.status);
+  }
+  const raw = JSON.parse(response.body);
+  if (raw.success === false) {
+    return {
+      status: "error",
+      updatedAt: qb.now(),
+      windows: [],
+      error: raw.msg || "BigModel quota request failed",
+      metadata: {}
+    };
+  }
+  const limits = raw.data && raw.data.limits || [];
+  qb.log({
+    level: "info",
+    stage: "snapshot.ready",
+    message: "BigModel snapshot ready",
+    windowCount: limits.length
+  });
+  return {
+    status: "ok",
+    updatedAt: qb.now(),
+    windows: limits.map(limitToWindow),
+    metadata: {}
+  };
+}
+
+function limitToWindow(limit) {
+  const usedPercent = numberOrNull(limit.percentage);
+  return {
+    id: (limit.type + "-" + limit.unit + "-" + limit.number).toLowerCase(),
+    label: limit.type,
+    used: numberOrNull(limit.currentValue),
+    limit: numberOrNull(limit.usage),
+    usedPercent: usedPercent,
+    remainingPercent: usedPercent === null ? null : Math.max(0, 100 - usedPercent),
+    resetAt: typeof limit.nextResetTime === "number"
+      ? new Date(limit.nextResetTime).toISOString()
+      : null,
+    confidence: "exact"
+  };
+}
+
+function numberOrNull(value) {
+  return typeof value === "number" ? value : null;
+}</pre>
+
+          <h3>Node.js（外部 runtime）</h3>
           <pre>const token = process.env.BIGMODEL_API_KEY;
 if (!token) {
   console.error("BIGMODEL_API_KEY is required");
@@ -350,7 +468,7 @@ fetch("https://open.bigmodel.cn/api/monitor/usage/quota/limit", {
     process.exit(1);
   });</pre>
 
-          <h3>Python</h3>
+          <h3>Python（外部 runtime）</h3>
           <pre>import json, os, sys, urllib.request, datetime
 
 token = os.environ.get("BIGMODEL_API_KEY")
@@ -391,7 +509,7 @@ print(json.dumps({
     "metadata": {}
 }, ensure_ascii=False))</pre>
 
-          <h3>PowerShell</h3>
+          <h3>PowerShell（外部 runtime）</h3>
           <pre>$token = $env:BIGMODEL_API_KEY
 if (-not $token) { throw "BIGMODEL_API_KEY is required" }
 
@@ -425,7 +543,7 @@ foreach ($l in $res.data.limits) {
   metadata = @{}
 } | ConvertTo-Json -Depth 10</pre>
 
-          <h3>Bash（Git Bash）</h3>
+          <h3>Bash（Git Bash，外部 runtime）</h3>
           <pre>#!/usr/bin/env bash
 set -euo pipefail
 
@@ -461,21 +579,24 @@ jq -n --arg updatedAt "$UPDATED_AT" --argjson windows "$WINDOWS" \
         <section>
           <h2>安全检查清单</h2>
           <ul>
-            <li>只安装你信任来源的远程 Provider。</li>
+            <li><strong>只安装和使用可信任的远程提供方。脚本可以读取你为它配置的凭据并发起网络请求。安装或重新关联前请检查脚本来源和权限。</strong></li>
             <li>安装前检查 source URL、runtime 和 required env vars。</li>
             <li>优先使用带 <code>providers[].checksum</code> 的 registry。</li>
-            <li>优先使用带 <code>checksums.source</code> 的 manifest；否则无法安全自动更新。</li>
-            <li>缓存 source 位于 app data 目录下的 <code>providers/remote/&lt;id&gt;/</code>。</li>
+            <li>优先使用带 <code>checksums.source</code> 的 manifest；否则无法安全校验更新。</li>
+            <li>缓存 source 位于 app data 目录下的 <code>providers/remote/&lt;id&gt;/</code>，这里的 <code>&lt;id&gt;</code> 是本地安装实例 id。</li>
           </ul>
         </section>
 
         <section>
           <h2>示例与更新</h2>
           <p>
-            仓库中的 <code>examples/remote-providers/</code> 包含 Kimi、BigModel、Codex usage 和 DeepSeek balance 示例。
+            仓库中的 <code>examples/remote-providers/</code> 包含 Kimi、BigModel、Codex、OpenCode Go、DeepSeek、Command Code 和光阴似箭（Time Flies）示例。
           </p>
           <p>
-            如果 manifest 包含 <code>checksums.source</code>，可在设置页使用自动更新或手动 “检查更新 / 应用更新”。设置页会显示版本、安装时间、更新时间和上次检查时间。缺少 checksum 时，需要移除后重新添加 Provider。
+            在「添加提供方」中点击「刷新列表并检查更新」，即可刷新启用的来源并按各账号保存的清单地址检查更新。某个来源刷新失败时可继续使用上次校验成功的目录。可在「已安装提供方」中一起更新同组内有更新的账号，或在「设置 → 提供方」逐个应用更新。应用不会自动升级脚本。
+          </p>
+          <p>
+            新清单必须包含 <code>checksums.source</code>，缺失时请联系维护者补齐后重试。版本升高或同版本脚本校验值变化都会提示更新。可比较的较低版本不会作为更新提供。
           </p>
         </section>
       </article>
@@ -495,27 +616,54 @@ jq -n --arg updatedAt "$UPDATED_AT" --argjson windows "$WINDOWS" \
         <section>
           <h2>How it works</h2>
           <ol>
-            <li>You provide a registry URL or local file path such as <code>registry.json</code>.</li>
+            <li>Open Settings → Providers → Add Provider → Manage Sources to add, test, and save one or more registry URLs or local paths to <code>registry.json</code>.</li>
             <li>QuotaBarWin reads the registry, fetches each provider manifest, verifies optional checksums, and downloads source scripts.</li>
-            <li>Each script is cached locally and executed with its declared runtime, such as <code>node</code>, <code>python</code>, <code>pwsh</code>, <code>bash</code>, or an absolute path.</li>
-            <li>On every refresh, QuotaBarWin runs the cached scripts and parses stdout into quota windows.</li>
+            <li>Each script is cached locally. <code>builtin-js</code> uses embedded QuickJS and needs no Node.js; other runtimes can be <code>node</code>, <code>python</code>, <code>pwsh</code>, <code>bash</code>, or an absolute path. Every project-maintained provider script uses <code>builtin-js</code>, so regular users never need to install a runtime.</li>
+            <li>On every refresh, QuotaBarWin runs the cached scripts and normalizes their results into quota windows.</li>
           </ol>
+          <p>With the default source enabled, open Add Provider to browse bundled scripts offline and install the ones you need. App upgrades add missing bundled providers to the catalog. Use Custom install to enter a URL or local path to <code>provider.json</code> directly.</p>
+          <p>Installed providers groups accounts by source and manifest address and shows the name from the manifest. Use Add account to create an independent account with the same manifest. Open Settings → Providers to rename, configure, enable, disable, reorder, or remove individual accounts.</p>
+          <p>Disabling or removing a source keeps accounts, credentials, and scripts intact. Manual update checks may still contact the original manifest address. You can restore a source or choose Re-link source. The new script may read existing credentials, so review both sources, versions, permissions, and affected accounts before confirming. Matching IDs never trigger an automatic source switch.</p>
+          <p>The same manifest can be installed more than once for multiple accounts. QuotaBarWin generates stable local provider ids such as <code>kimi-coding</code> and <code>kimi-coding-2</code>.</p>
         </section>
 
         <section>
           <h2>Manifest format</h2>
           <p>Save the manifest as <code>provider.json</code> next to your source script.</p>
           <pre>{
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "kimi-coding",
   "displayName": "Kimi Coding Usage",
-  "version": "1.0.0",
+  "version": "1.2.0",
+  "minAppVersion": "1.1.0",
   "description": "Kimi coding quota usage via remote provider script.",
-  "runtime": "node",
-  "entry": "provider.cjs",
+  "runtime": "builtin-js",
+  "entry": "provider.js",
   "requiredEnvVars": ["KIMI_API_KEY"],
   "output": "provider-snapshot-v1",
-  "permissions": ["env:KIMI_API_KEY"],
+  "permissions": ["env:KIMI_API_KEY", "net:https://api.kimi.com"],
+  "defaultConfig": {
+    "name": "Kimi",
+    "visibleWindowIds": ["300-minute", "usage"],
+    "windowLabelOverrides": {
+      "300-minute": "5h",
+      "usage": "Weekly"
+    },
+    "envVars": {
+      "KIMI_API_KEY": "${secret:KIMI_API_KEY}"
+    }
+  },
+  "parameters": [
+    {
+      "name": "KIMI_API_KEY",
+      "label": "Kimi API Key",
+      "kind": "secret",
+      "required": true,
+      "defaultValue": "${secret:KIMI_API_KEY}",
+      "description": "Kimi coding quota API token.",
+      "helpUrl": "https://provider.example.com/api-keys"
+    }
+  ],
   "checksums": {
     "source": "sha256:&lt;hex&gt;"
   }
@@ -525,17 +673,23 @@ jq -n --arg updatedAt "$UPDATED_AT" --argjson windows "$WINDOWS" \
               <tr><th>Field</th><th>Required</th><th>Description</th></tr>
             </thead>
             <tbody>
-              <tr><td><code>schemaVersion</code></td><td>yes</td><td>Must be <code>1</code>.</td></tr>
-              <tr><td><code>id</code></td><td>yes</td><td>Unique provider id. Must not conflict with an existing provider.</td></tr>
+              <tr><td><code>schemaVersion</code></td><td>yes</td><td><code>1</code> is legacy. The current app still loads an already cached schema 1 <code>builtin-js</code> script for upgrade continuity, but a remote install or update must use <code>2</code> so older apps reject it before downloading the script.</td></tr>
+              <tr><td><code>id</code></td><td>yes</td><td>Stable manifest id. When installed more than once, QuotaBarWin generates a non-conflicting local provider id.</td></tr>
               <tr><td><code>displayName</code></td><td>yes</td><td>Human-readable name shown in the UI.</td></tr>
               <tr><td><code>version</code></td><td>no</td><td>Human-readable version shown in Settings; if omitted, a short checksum is shown.</td></tr>
-              <tr><td><code>runtime</code></td><td>yes</td><td>Runtime used to execute <code>entry</code>. It can be a command name or absolute path.</td></tr>
+              <tr><td><code>minAppVersion</code></td><td>yes for schema 2</td><td>Minimum QuotaBarWin SemVer version without a <code>v</code> prefix, such as <code>1.1.0</code>.</td></tr>
+              <tr><td><code>runtime</code></td><td>yes</td><td><code>builtin-js</code> uses embedded QuickJS; an external command name or absolute path is also supported.</td></tr>
               <tr><td><code>entry</code></td><td>yes</td><td>Source file. Relative paths are resolved against the manifest URL/path.</td></tr>
               <tr><td><code>requiredEnvVars</code></td><td>no</td><td>Environment variables required by the script.</td></tr>
               <tr><td><code>output</code></td><td>yes</td><td>Use <code>provider-snapshot-v1</code>.</td></tr>
-              <tr><td><code>checksums.source</code></td><td>no</td><td>Source SHA-256. Required for safe auto-update; <code>version</code> is display metadata and does not replace checksum verification.</td></tr>
+              <tr><td><code>defaultConfig</code></td><td>no</td><td>Default local provider config written during first install. Updates do not overwrite user edits.</td></tr>
+              <tr><td><code>parameters</code></td><td>no</td><td>Generates the structured post-install setup form. Fields can include <code>name</code>, <code>label</code>, <code>kind</code>, <code>required</code>, <code>defaultValue</code>, <code>placeholder</code>, <code>description</code>, <code>options</code>, <code>helpUrl</code>, and <code>advanced</code>. Never include real credentials.</td></tr>
+              <tr><td><code>checksums.source</code></td><td>no</td><td>SHA-256 of the script. Required to check for and apply updates. The manifest checksum cannot replace it.</td></tr>
             </tbody>
           </table>
+          <h3>Guided setup fields</h3>
+          <p>A <code>secret</code> field renders as a password input; <code>string</code>, <code>number</code>, and <code>select</code> render their corresponding controls. Use <code>helpUrl</code> for an external API-key or parameter guide. Set <code>advanced: true</code> to place optional proxy or diagnostic fields under Advanced settings.</p>
+          <p>New instances install disabled and “Pending setup.” After the user clicks <strong>Save and test</strong>, the host writes secrets to instance-isolated local files and stores references in main config. The test reuses the formal Provider runner and enables the Provider on success. A legacy third-party manifest without <code>parameters</code> can still use the raw <code>envVars</code> editor.</p>
         </section>
 
         <section>
@@ -557,8 +711,34 @@ jq -n --arg updatedAt "$UPDATED_AT" --argjson windows "$WINDOWS" \
         </section>
 
         <section>
+          <h2>Embedded JavaScript runtime (<code>builtin-js</code>)</h2>
+          <p><code>builtin-js</code> needs no installed Node.js. A newly published or remotely updated manifest must use <code>schemaVersion: 2</code> and declare <code>minAppVersion</code>; its <code>.js</code> entry defines synchronous <code>main(qb)</code> and returns a <code>provider-snapshot-v1</code> object directly; do not use <code>console.log</code>, stdout, or <code>process.exit</code>.</p>
+          <pre>function main(qb) {
+  const token = qb.env.get("EXAMPLE_API_TOKEN");
+  const response = qb.http.request("https://api.example.com/usage", {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  qb.log({ level: "info", stage: "snapshot.ready", message: "Usage loaded" });
+  return { status: "ok", updatedAt: qb.now(), windows: [] };
+}</pre>
+          <table>
+            <thead><tr><th>API</th><th>Required permission</th><th>Boundary</th></tr></thead>
+            <tbody>
+              <tr><td><code>qb.env.get</code> / <code>getOptional</code></td><td><code>env:NAME</code> or <code>env-prefix:PREFIX_</code></td><td>Reads configured values; <code>getOptional</code> returns null when absent.</td></tr>
+              <tr><td><code>qb.fs.readText</code></td><td><code>fs:path</code> or <code>fs:env:NAME</code></td><td>UTF-8 read only; canonical real paths outside the grant are rejected.</td></tr>
+              <tr><td><code>qb.http.request</code></td><td><code>net:http</code>, <code>net:https</code>, or an exact origin</td><td>Synchronous request returning <code>{status, ok, body}</code>; the host handles proxy and timeout.</td></tr>
+              <tr><td><code>qb.now</code>, <code>qb.timezone</code>, <code>qb.log</code>, <code>qb.meta</code></td><td>none</td><td>Generic time, structured log, and read-only Provider metadata.</td></tr>
+            </tbody>
+          </table>
+          <p>Use synchronous JavaScript, Date, JSON, RegExp, Map, and Set. Promises, import, require, Node/Bun/Deno APIs, process, console, subprocesses, arbitrary sockets, arbitrary files, and dynamic loading are unavailable. Limits are 16 MiB memory, a 512 KiB JS stack, and Provider <code>timeoutSeconds</code>. <code>QBWIN_</code> is reserved and cannot be granted env/file access; use <code>qb.meta</code> for metadata and let <code>qb.http</code> use the proxy. URLs, auth formats, and response parsing remain Provider-owned.</p>
+          <p>The host validates the schema and minimum app version before an update. A host that is too old leaves its cached source and configuration untouched; apps that support only schema 1 reject schema 2 before downloading the new source, preventing an update from making a Provider unrunnable. The current app still runs an already cached schema 1 <code>builtin-js</code> Provider, but will not install or update one remotely.</p>
+        </section>
+
+        <section>
           <h2>Source script output contract</h2>
-          <p>The script must print one JSON object to stdout. Write diagnostics to stderr.</p>
+          <p>External-runtime scripts print one JSON object to stdout and write diagnostics to stderr. <code>builtin-js</code> returns the same-shaped object from <code>main(qb)</code> and logs through <code>qb.log()</code>.</p>
+          <p><code>id</code>, <code>name</code>, and <code>source</code> are optional; even when provided, QuotaBarWin prefers the local installed provider id and name so one manifest can back multiple accounts.</p>
           <pre>{
   "status": "ok",
   "updatedAt": "2026-06-12T10:00:00.000Z",
@@ -588,18 +768,16 @@ jq -n --arg updatedAt "$UPDATED_AT" --argjson windows "$WINDOWS" \
         <section>
           <h2>Local config and secrets</h2>
           <p>
-            Remote provider source should not contain credentials. Scripts read <code>process.env.NAME</code>; QuotaBarWin injects configured env vars into the child process.
+            Remote provider source should not contain credentials. External runtimes read <code>process.env.NAME</code>; <code>builtin-js</code> uses permission-gated <code>qb.env.get("NAME")</code>.
           </p>
-          <pre>{
-  "kind": "remote",
-  "id": "kimi-coding",
-  "envVars": {
-    "KIMI_API_KEY": "${secret:KIMI_API_KEY}"
-  }
-}</pre>
           <p>
-            <code>${secret:NAME}</code> reads <code>&lt;config-dir&gt;/secrets/NAME.txt</code> first and falls back to environment variable <code>NAME</code>.
+            In the normal flow, enter credentials in the structured post-install form and click <strong>Save and test</strong>. The app writes each secret automatically to:
           </p>
+          <pre>&lt;config-dir&gt;/secrets/providers/&lt;provider-instance-id&gt;/&lt;parameter-name&gt;.txt</pre>
+          <p>
+            The matching <code>envVars</code> value stores only <code>${secret:providers/&lt;provider-instance-id&gt;/&lt;parameter-name&gt;}</code>. Saved secrets are never returned to or shown by the UI. The file is local plaintext rather than a system credential store and moves with a portable directory, so protect the config directory.
+          </p>
+          <p>Advanced compatibility remains available for existing <code>${secret:NAME}</code>, <code>${env:NAME}</code>, <code>${file:C:\path\secret.txt}</code>, literal values, and the raw <code>envVars</code> editor. Upgrading does not force a migration.</p>
         </section>
 
         <section>
@@ -607,10 +785,74 @@ jq -n --arg updatedAt "$UPDATED_AT" --argjson windows "$WINDOWS" \
           <p>
             These examples call the Zhipu/BigModel quota endpoint and print a
             <code>provider-snapshot-v1</code> response. They all read the API key from
-            <code>BIGMODEL_API_KEY</code>.
+            <code>BIGMODEL_API_KEY</code>. Every project-maintained provider uses
+            <code>builtin-js</code>, and new providers are encouraged to do the same (zero
+            user dependencies); the external-runtime examples below are kept for compatibility.
           </p>
 
-          <h3>Node.js</h3>
+          <h3>Embedded JavaScript (<code>builtin-js</code>, recommended)</h3>
+          <p>
+            The manifest must declare <code>schemaVersion: 2</code>, <code>minAppVersion</code>,
+            and <code>permissions</code> (for example <code>env:BIGMODEL_API_KEY</code> and
+            <code>net:https://open.bigmodel.cn</code>); see the manifest format above for the
+            full field list. The entry is a <code>.js</code> file that defines a synchronous
+            <code>main(qb)</code> and returns the snapshot object directly:
+          </p>
+          <pre>function main(qb) {
+  const token = qb.env.get("BIGMODEL_API_KEY");
+  const response = qb.http.request(
+    "https://open.bigmodel.cn/api/monitor/usage/quota/limit",
+    { headers: { Authorization: "Bearer " + token } }
+  );
+  if (!response.ok) {
+    throw new Error("BigModel quota request failed with " + response.status);
+  }
+  const raw = JSON.parse(response.body);
+  if (raw.success === false) {
+    return {
+      status: "error",
+      updatedAt: qb.now(),
+      windows: [],
+      error: raw.msg || "BigModel quota request failed",
+      metadata: {}
+    };
+  }
+  const limits = raw.data && raw.data.limits || [];
+  qb.log({
+    level: "info",
+    stage: "snapshot.ready",
+    message: "BigModel snapshot ready",
+    windowCount: limits.length
+  });
+  return {
+    status: "ok",
+    updatedAt: qb.now(),
+    windows: limits.map(limitToWindow),
+    metadata: {}
+  };
+}
+
+function limitToWindow(limit) {
+  const usedPercent = numberOrNull(limit.percentage);
+  return {
+    id: (limit.type + "-" + limit.unit + "-" + limit.number).toLowerCase(),
+    label: limit.type,
+    used: numberOrNull(limit.currentValue),
+    limit: numberOrNull(limit.usage),
+    usedPercent: usedPercent,
+    remainingPercent: usedPercent === null ? null : Math.max(0, 100 - usedPercent),
+    resetAt: typeof limit.nextResetTime === "number"
+      ? new Date(limit.nextResetTime).toISOString()
+      : null,
+    confidence: "exact"
+  };
+}
+
+function numberOrNull(value) {
+  return typeof value === "number" ? value : null;
+}</pre>
+
+          <h3>Node.js (external runtime)</h3>
           <pre>const token = process.env.BIGMODEL_API_KEY;
 if (!token) {
   console.error("BIGMODEL_API_KEY is required");
@@ -650,7 +892,7 @@ fetch("https://open.bigmodel.cn/api/monitor/usage/quota/limit", {
     process.exit(1);
   });</pre>
 
-          <h3>Python</h3>
+          <h3>Python (external runtime)</h3>
           <pre>import json, os, sys, urllib.request, datetime
 
 token = os.environ.get("BIGMODEL_API_KEY")
@@ -691,7 +933,7 @@ print(json.dumps({
     "metadata": {}
 }, ensure_ascii=False))</pre>
 
-          <h3>PowerShell</h3>
+          <h3>PowerShell (external runtime)</h3>
           <pre>$token = $env:BIGMODEL_API_KEY
 if (-not $token) { throw "BIGMODEL_API_KEY is required" }
 
@@ -725,7 +967,7 @@ foreach ($l in $res.data.limits) {
   metadata = @{}
 } | ConvertTo-Json -Depth 10</pre>
 
-          <h3>Bash (Git Bash)</h3>
+          <h3>Bash (Git Bash, external runtime)</h3>
           <pre>#!/usr/bin/env bash
 set -euo pipefail
 
@@ -761,21 +1003,24 @@ jq -n --arg updatedAt "$UPDATED_AT" --argjson windows "$WINDOWS" \
         <section>
           <h2>Security checklist</h2>
           <ul>
-            <li>Only install remote providers from sources you trust.</li>
+            <li><strong>Only install and use remote providers you trust. Scripts can read the credentials you configure for them and make network requests. Verify the source and permissions before installing a provider or linking it to another source.</strong></li>
             <li>Review source URL, runtime, and required env vars before installing.</li>
             <li>Prefer registries that include <code>providers[].checksum</code>.</li>
-            <li>Prefer manifests that include <code>checksums.source</code>; without it QuotaBarWin cannot auto-update safely.</li>
-            <li>The cached source lives under <code>providers/remote/&lt;id&gt;/</code> in the app data directory.</li>
+            <li>Prefer manifests that include <code>checksums.source</code>; without it QuotaBarWin cannot verify updates safely.</li>
+            <li>The cached source lives under <code>providers/remote/&lt;id&gt;/</code> in the app data directory, where <code>&lt;id&gt;</code> is the local installed instance id.</li>
           </ul>
         </section>
 
         <section>
           <h2>Examples and updates</h2>
           <p>
-            The repository's <code>examples/remote-providers/</code> directory contains Kimi, BigModel, Codex usage, and DeepSeek balance examples.
+            The repository's <code>examples/remote-providers/</code> directory contains Kimi, BigModel, Codex, OpenCode Go, DeepSeek, Command Code, and 光阴似箭 (Time Flies) examples.
           </p>
           <p>
-            If the manifest contains <code>checksums.source</code>, use auto-update or the Settings page's Check Updates / Apply Update actions. Settings shows the version, install time, update time, and last check time. Without a checksum, remove and re-add the provider to update it.
+            In Add Provider, choose Refresh list and check for updates to refresh enabled sources and check each account’s saved manifest address. If a source fails, its last validated catalog remains available. Update eligible accounts together under Installed providers or individually under Settings → Providers. The app never upgrades scripts automatically.
+          </p>
+          <p>
+            The new manifest must include <code>checksums.source</code>. If it is missing, ask the maintainer to add it and retry. A higher version or a changed script checksum at the same version triggers an update. When versions are comparable, the app skips downgrades.
           </p>
         </section>
       </article>

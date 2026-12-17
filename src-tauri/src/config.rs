@@ -21,6 +21,8 @@ use crate::{
     proxy::ProxyConfig,
 };
 
+pub use crate::provider_origin::ProviderInstallSource;
+
 pub const CURRENT_CONFIG_SCHEMA_VERSION: u8 = 29;
 /// Emitted after a whole-config save so other webviews (the tray popup) can
 /// re-project display state without waiting for a Provider refresh.
@@ -470,6 +472,19 @@ pub enum ProviderConfig {
             skip_serializing_if = "Option::is_none"
         )]
         setup_last_tested_at: Option<String>,
+        /// Where this account was installed from. Command-owned: installs write
+        /// it, config saves keep the persisted value, and the startup repair
+        /// backfills it for accounts created before the field existed, so an
+        /// account keeps its origin even after its registry source is deleted.
+        /// It never participates in cache or refresh fingerprints.
+        #[serde(
+            default,
+            rename = "installSource",
+            alias = "install_source",
+            alias = "install-source",
+            skip_serializing_if = "Option::is_none"
+        )]
+        install_source: Option<ProviderInstallSource>,
     },
 }
 
@@ -1651,7 +1666,14 @@ pub fn merge_and_save_config_at_path_with_previous(
         })?;
 
     let current = if path.exists() {
-        Some(load_config_for_update(path).map_err(|message| MutationFailure::Io { message })?)
+        let mut current =
+            load_config_for_update(path).map_err(|message| MutationFailure::Io { message })?;
+        // Recover origins for accounts that predate the persisted field before
+        // merging. The still-persisted sources and local catalog caches are
+        // available here even when this same save removes a source; the merged
+        // config keeps the recovered, command-owned value via `keep_current`.
+        crate::provider_origin::resolve_missing_install_sources(path, &mut current);
+        Some(current)
     } else {
         None
     };
@@ -1894,6 +1916,9 @@ pub fn repair_remote_provider_cache_paths(
             *provider_dir = Some(destination);
             changed = true;
         }
+    }
+    if crate::provider_origin::resolve_missing_install_sources(config_path, config) > 0 {
+        changed = true;
     }
     if !changed {
         return Ok(false);
@@ -2929,6 +2954,7 @@ mod tests {
             env_vars: HashMap::new(),
             setup_state: ProviderSetupState::Ready,
             setup_last_tested_at: None,
+            install_source: None,
         }
     }
 
@@ -4368,6 +4394,7 @@ mod tests {
                 )]),
                 setup_state: ProviderSetupState::Ready,
                 setup_last_tested_at: Some("2026-06-18T00:00:00Z".to_string()),
+                install_source: None,
             }],
         };
 

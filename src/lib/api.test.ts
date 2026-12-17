@@ -415,10 +415,17 @@ test("api_invokes_remote_provider_commands", async () => {
       true,
     ),
   ).resolves.toEqual(registryResult);
+  const targets = [{
+    id: "remote-kimi",
+    fromManifestUrl: "https://old.example.com/provider.json",
+    manifestUrl: "https://example.com/provider.json",
+    checksum: "sha256:manifest",
+  }];
   await expect(
     migrateRemoteProvidersToRegistry(
       "https://example.com/registry.json",
       "http://proxy.example.com:8080",
+      targets,
     ),
   ).resolves.toEqual(migrationResult);
   await expect(getInstalledRemoteProviderManifest("remote-kimi")).resolves.toMatchObject({
@@ -464,6 +471,7 @@ test("api_invokes_remote_provider_commands", async () => {
   expect(payloads.migrate_remote_providers_to_registry).toEqual({
     url: "https://example.com/registry.json",
     proxyUrl: "http://proxy.example.com:8080",
+    targets,
   });
   expect(payloads.preview_remote_provider_registry).toEqual({
     url: "https://example.com/registry.json",

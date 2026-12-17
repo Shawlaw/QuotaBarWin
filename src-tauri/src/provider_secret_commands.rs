@@ -449,6 +449,7 @@ mod tests {
                 .collect(),
             setup_state: ProviderSetupState::Ready,
             setup_last_tested_at: Some("2026-11-01T00:00:00Z".to_string()),
+            install_source: None,
         }
     }
 

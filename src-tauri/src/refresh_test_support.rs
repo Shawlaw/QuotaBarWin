@@ -634,6 +634,7 @@ fn remote_provider_with_dir(
         env_vars: std::collections::HashMap::new(),
         setup_state: crate::config::ProviderSetupState::Ready,
         setup_last_tested_at: None,
+        install_source: None,
     }
 }
 

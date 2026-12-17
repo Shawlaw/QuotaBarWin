@@ -1,0 +1,250 @@
+/* Styles for the standalone Provider source management page.
+   The cards keep the shared remote-provider / source-form classes so the page
+   still looks like the rest of Add Provider; these rules cover only the source
+   manager specific pieces (association counts, feedback, empty state, restore
+   bar, and the removal confirmation dialog). */
+
+.registry-source-manager__note {
+  color: var(--qb-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 0;
+}
+
+.registry-source-card__identity {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.registry-source-card__identity strong {
+  color: var(--qb-text-heading);
+  overflow-wrap: anywhere;
+}
+
+.registry-source-card__identity span {
+  color: var(--qb-text-subtle);
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.registry-source-associations {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin: 0;
+}
+
+.registry-source-associations__label {
+  color: var(--qb-text-subtle);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.registry-source-associations__chip {
+  background: var(--qb-surface-muted);
+  border: 1px solid var(--qb-border);
+  border-radius: 999px;
+  color: var(--qb-text-secondary);
+  font-size: 12px;
+  line-height: 1.2;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+
+.registry-source-associations__mismatch {
+  color: var(--qb-text-subtle);
+  flex-basis: 100%;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.registry-source-feedback {
+  overflow-wrap: anywhere;
+}
+
+.settings-message.registry-source-feedback--error {
+  color: var(--qb-danger);
+}
+
+.registry-source-hint {
+  color: var(--qb-text-subtle);
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0;
+}
+
+.registry-source-empty {
+  background: var(--qb-surface-muted);
+  border: 1px dashed var(--qb-border);
+  border-radius: 8px;
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 16px;
+}
+
+.registry-source-empty strong {
+  color: var(--qb-text-heading);
+  font-size: 14px;
+}
+
+.registry-source-empty p {
+  color: var(--qb-text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0;
+}
+
+.registry-source-removed {
+  background: var(--qb-surface-muted);
+  border: 1px solid var(--qb-border);
+  border-radius: 8px;
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+}
+
+.registry-source-removed__title {
+  color: var(--qb-text-heading);
+  font-size: 13px;
+  margin: 0 0 2px;
+}
+
+.registry-source-removed__hint {
+  color: var(--qb-text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0;
+}
+
+.registry-source-removed__list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.registry-source-removed__item {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.registry-source-removed__identity {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.registry-source-removed__identity strong {
+  color: var(--qb-text-heading);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.registry-source-removed__identity span {
+  color: var(--qb-text-subtle);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.registry-source-removed__actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.registry-source-dialog {
+  max-width: 560px;
+}
+
+.registry-source-dialog__last {
+  color: var(--qb-danger);
+  font-size: 12px;
+  font-weight: 600;
+  margin-top: 8px !important;
+}
+
+.registry-source-dialog__section-title {
+  color: var(--qb-text-heading);
+  font-size: 13px;
+  margin: 16px 0 0;
+}
+
+.registry-source-affected-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 8px 0 0;
+  max-height: 240px;
+  overflow: auto;
+  padding: 0;
+}
+
+.registry-source-affected-provider {
+  background: var(--qb-surface-muted);
+  border: 1px solid var(--qb-border);
+  border-radius: 6px;
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+}
+
+.registry-source-affected-provider__head {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  justify-content: space-between;
+}
+
+.registry-source-affected-provider__name {
+  color: var(--qb-text-heading);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.registry-source-affected-provider__meta {
+  color: var(--qb-text-subtle);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.registry-source-account-list {
+  color: var(--qb-text-secondary);
+  display: grid;
+  font-size: 12px;
+  gap: 2px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.registry-source-account-list code {
+  color: var(--qb-text-subtle);
+  font-size: 11px;
+  margin-left: 4px;
+  overflow-wrap: anywhere;
+}
+
+.registry-source-dialog__ack {
+  align-items: flex-start;
+  color: var(--qb-text-secondary);
+  font-size: 13px;
+  line-height: 1.45;
+  margin-top: 16px;
+}
+
+.registry-source-dialog__ack input {
+  margin-top: 2px;
+}

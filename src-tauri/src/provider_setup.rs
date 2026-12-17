@@ -1353,6 +1353,7 @@ mod tests {
             },
             setup_state: ProviderSetupState::Pending,
             setup_last_tested_at: None,
+            install_source: None,
         }
     }
 

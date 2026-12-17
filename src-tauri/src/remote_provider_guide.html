@@ -196,12 +196,14 @@
         <section>
           <h2>工作方式</h2>
           <ol>
-            <li>在设置页提供 registry URL 或本地路径，例如 <code>registry.json</code>。</li>
+            <li>在「设置 → 提供方 → 添加提供方 → 管理来源」中添加、测试并保存一个或多个目录（<code>registry.json</code> 的 URL 或本地路径）。</li>
             <li>QuotaBarWin 读取 registry，拉取每个提供方 manifest，校验可选 checksum，并下载 source script。</li>
             <li>脚本会缓存到本机。<code>builtin-js</code> 用内置 QuickJS 执行，不需要 Node.js；其他 runtime 可为 <code>node</code>、<code>python</code>、<code>pwsh</code>、<code>bash</code> 或绝对路径。项目维护的提供方脚本全部使用 <code>builtin-js</code>，普通用户无需安装任何运行时。</li>
             <li>每次刷新时，QuotaBarWin 运行缓存脚本，并归一化为标准额度窗口。</li>
           </ol>
-          <p>正式发布包会把项目维护的提供方脚本内置进 exe。全新安装首次启动时会自动安装这些提供方（停用、待配置状态），升级时只补装新增的提供方，不会覆盖已安装项；后续更新仍由用户在设置页手动检查并应用。</p>
+          <p>启用默认来源时，可在「添加提供方」中离线浏览内置脚本，按需安装。升级应用会补充目录中缺少的内置提供方。使用「自定义安装」可直接填写 <code>provider.json</code> 的 URL 或本地路径。</p>
+          <p>「已安装提供方」按来源和清单地址归组，标题取自清单。点击「添加账号」可使用同一清单添加独立账号。在「设置 → 提供方」中逐个改名、配置、启停、排序或移除账号。</p>
+          <p>停用或移除来源会保留账号、凭据和脚本。手动检查更新仍可能访问原清单地址。可以恢复来源，也可以选择「重新关联」。新脚本可能读取已有凭据，确认前请核对新旧来源、版本、权限和受影响的账号。应用不会仅凭相同 ID 自动切换来源。</p>
           <p>同一个 manifest 可以安装多次，用于查询同一提供方的多个账号。QuotaBarWin 会生成 <code>kimi-coding</code>、<code>kimi-coding-2</code> 这类稳定的本地提供方 id。</p>
         </section>
 
@@ -262,7 +264,7 @@
               <tr><td><code>output</code></td><td>是</td><td>当前使用 <code>provider-snapshot-v1</code>。</td></tr>
               <tr><td><code>defaultConfig</code></td><td>否</td><td>首次安装时写入本地 provider 配置的默认值。后续更新不会覆盖用户修改。</td></tr>
               <tr><td><code>parameters</code></td><td>否</td><td>用于生成安装后结构化配置表单。字段可包含 <code>name</code>、<code>label</code>、<code>kind</code>、<code>required</code>、<code>defaultValue</code>、<code>placeholder</code>、<code>description</code>、<code>options</code>、<code>helpUrl</code> 和 <code>advanced</code>；不要包含真实凭据。</td></tr>
-              <tr><td><code>checksums.source</code></td><td>否</td><td>Source SHA-256。启用安全更新时需要；<code>version</code> 只用于展示，不替代 checksum。</td></tr>
+              <tr><td><code>checksums.source</code></td><td>否</td><td>脚本的 SHA-256。检查和应用更新时必需，清单校验值不能替代它。</td></tr>
             </tbody>
           </table>
           <h3>向导式配置字段</h3>
@@ -577,7 +579,7 @@ jq -n --arg updatedAt "$UPDATED_AT" --argjson windows "$WINDOWS" \
         <section>
           <h2>安全检查清单</h2>
           <ul>
-            <li><strong>只安装使用可信任的远程提供方。提供方脚本可以直接读取你配置给它的各类 AI 鉴权信息，并发起网络通讯。随发布包内置的项目维护提供方会自动安装，但同样只在你完成配置后读取对应凭据；不需要的可以在设置中删除。</strong></li>
+            <li><strong>只安装和使用可信任的远程提供方。脚本可以读取你为它配置的凭据并发起网络请求。安装或重新关联前请检查脚本来源和权限。</strong></li>
             <li>安装前检查 source URL、runtime 和 required env vars。</li>
             <li>优先使用带 <code>providers[].checksum</code> 的 registry。</li>
             <li>优先使用带 <code>checksums.source</code> 的 manifest；否则无法安全校验更新。</li>
@@ -588,10 +590,13 @@ jq -n --arg updatedAt "$UPDATED_AT" --argjson windows "$WINDOWS" \
         <section>
           <h2>示例与更新</h2>
           <p>
-            仓库中的 <code>examples/remote-providers/</code> 包含 Kimi、BigModel、Codex、OpenCode Go、DeepSeek 和光阴似箭（Time Flies）示例。
+            仓库中的 <code>examples/remote-providers/</code> 包含 Kimi、BigModel、Codex、OpenCode Go、DeepSeek、Command Code 和光阴似箭（Time Flies）示例。
           </p>
           <p>
-            如果 manifest 包含 <code>checksums.source</code>，可在设置页使用 “检查更新 / 应用更新”。设置页会显示版本、安装时间、更新时间和上次检查时间。安装时的 auto-update 偏好会被记录，但当前版本不会在后台自动下载或应用更新。缺少 checksum 时，需要移除后重新添加提供方。
+            在「添加提供方」中点击「刷新列表并检查更新」，即可刷新启用的来源并按各账号保存的清单地址检查更新。某个来源刷新失败时可继续使用上次校验成功的目录。可在「已安装提供方」中一起更新同组内有更新的账号，或在「设置 → 提供方」逐个应用更新。应用不会自动升级脚本。
+          </p>
+          <p>
+            新清单必须包含 <code>checksums.source</code>，缺失时请联系维护者补齐后重试。版本升高或同版本脚本校验值变化都会提示更新。可比较的较低版本不会作为更新提供。
           </p>
         </section>
       </article>
@@ -611,12 +616,14 @@ jq -n --arg updatedAt "$UPDATED_AT" --argjson windows "$WINDOWS" \
         <section>
           <h2>How it works</h2>
           <ol>
-            <li>You provide a registry URL or local file path such as <code>registry.json</code>.</li>
+            <li>Open Settings → Providers → Add Provider → Manage Sources to add, test, and save one or more registry URLs or local paths to <code>registry.json</code>.</li>
             <li>QuotaBarWin reads the registry, fetches each provider manifest, verifies optional checksums, and downloads source scripts.</li>
             <li>Each script is cached locally. <code>builtin-js</code> uses embedded QuickJS and needs no Node.js; other runtimes can be <code>node</code>, <code>python</code>, <code>pwsh</code>, <code>bash</code>, or an absolute path. Every project-maintained provider script uses <code>builtin-js</code>, so regular users never need to install a runtime.</li>
             <li>On every refresh, QuotaBarWin runs the cached scripts and normalizes their results into quota windows.</li>
           </ol>
-          <p>Release packages embed the project-maintained provider scripts in the executable. A fresh installation installs them on first launch (disabled and pending setup); an upgrade only adds newly embedded providers and never overwrites an installed one. Later updates are still checked and applied manually in Settings.</p>
+          <p>With the default source enabled, open Add Provider to browse bundled scripts offline and install the ones you need. App upgrades add missing bundled providers to the catalog. Use Custom install to enter a URL or local path to <code>provider.json</code> directly.</p>
+          <p>Installed providers groups accounts by source and manifest address and shows the name from the manifest. Use Add account to create an independent account with the same manifest. Open Settings → Providers to rename, configure, enable, disable, reorder, or remove individual accounts.</p>
+          <p>Disabling or removing a source keeps accounts, credentials, and scripts intact. Manual update checks may still contact the original manifest address. You can restore a source or choose Re-link source. The new script may read existing credentials, so review both sources, versions, permissions, and affected accounts before confirming. Matching IDs never trigger an automatic source switch.</p>
           <p>The same manifest can be installed more than once for multiple accounts. QuotaBarWin generates stable local provider ids such as <code>kimi-coding</code> and <code>kimi-coding-2</code>.</p>
         </section>
 
@@ -677,7 +684,7 @@ jq -n --arg updatedAt "$UPDATED_AT" --argjson windows "$WINDOWS" \
               <tr><td><code>output</code></td><td>yes</td><td>Use <code>provider-snapshot-v1</code>.</td></tr>
               <tr><td><code>defaultConfig</code></td><td>no</td><td>Default local provider config written during first install. Updates do not overwrite user edits.</td></tr>
               <tr><td><code>parameters</code></td><td>no</td><td>Generates the structured post-install setup form. Fields can include <code>name</code>, <code>label</code>, <code>kind</code>, <code>required</code>, <code>defaultValue</code>, <code>placeholder</code>, <code>description</code>, <code>options</code>, <code>helpUrl</code>, and <code>advanced</code>. Never include real credentials.</td></tr>
-              <tr><td><code>checksums.source</code></td><td>no</td><td>Source SHA-256. Required for safe updates; <code>version</code> is display metadata and does not replace checksum verification.</td></tr>
+              <tr><td><code>checksums.source</code></td><td>no</td><td>SHA-256 of the script. Required to check for and apply updates. The manifest checksum cannot replace it.</td></tr>
             </tbody>
           </table>
           <h3>Guided setup fields</h3>
@@ -996,7 +1003,7 @@ jq -n --arg updatedAt "$UPDATED_AT" --argjson windows "$WINDOWS" \
         <section>
           <h2>Security checklist</h2>
           <ul>
-            <li><strong>Only install and use remote providers you trust. Provider scripts can directly read the AI credentials configured for them and make network requests. Project-maintained providers bundled with the release are installed automatically, but they only read the credentials you configure for them; remove the ones you do not need in Settings.</strong></li>
+            <li><strong>Only install and use remote providers you trust. Scripts can read the credentials you configure for them and make network requests. Verify the source and permissions before installing a provider or linking it to another source.</strong></li>
             <li>Review source URL, runtime, and required env vars before installing.</li>
             <li>Prefer registries that include <code>providers[].checksum</code>.</li>
             <li>Prefer manifests that include <code>checksums.source</code>; without it QuotaBarWin cannot verify updates safely.</li>
@@ -1007,10 +1014,13 @@ jq -n --arg updatedAt "$UPDATED_AT" --argjson windows "$WINDOWS" \
         <section>
           <h2>Examples and updates</h2>
           <p>
-            The repository's <code>examples/remote-providers/</code> directory contains Kimi, BigModel, Codex, OpenCode Go, DeepSeek, and 光阴似箭 (Time Flies) examples.
+            The repository's <code>examples/remote-providers/</code> directory contains Kimi, BigModel, Codex, OpenCode Go, DeepSeek, Command Code, and 光阴似箭 (Time Flies) examples.
           </p>
           <p>
-            If the manifest contains <code>checksums.source</code>, use the Settings page's Check Updates / Apply Update actions. Settings shows the version, install time, update time, and last check time. The install-time auto-update preference is recorded, but this version does not download or apply provider updates in the background. Without a checksum, remove and re-add the provider to update it.
+            In Add Provider, choose Refresh list and check for updates to refresh enabled sources and check each account’s saved manifest address. If a source fails, its last validated catalog remains available. Update eligible accounts together under Installed providers or individually under Settings → Providers. The app never upgrades scripts automatically.
+          </p>
+          <p>
+            The new manifest must include <code>checksums.source</code>. If it is missing, ask the maintainer to add it and retry. A higher version or a changed script checksum at the same version triggers an update. When versions are comparable, the app skips downgrades.
           </p>
         </section>
       </article>

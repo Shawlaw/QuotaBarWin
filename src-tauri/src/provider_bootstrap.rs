@@ -4,7 +4,7 @@ use chrono::Utc;
 
 use crate::{
     bundled_providers::{self, BundledProvider},
-    config::{load_or_create_config, save_config_to_path, AppConfig},
+    config::{load_or_create_config, AppConfig},
     logger::{LogLevel, LogSink},
     remote_provider::{
         load_remote_provider_catalog_cache, save_remote_provider_catalog_cache,
@@ -34,32 +34,12 @@ pub fn seed_bundled_providers(
 ) -> Result<BundleSeedReport, String> {
     let bundle = bundled_providers::bundle()?;
     let mut report = BundleSeedReport::default();
-    let mut loaded = load_or_create_config(config_path)?;
+    let loaded = load_or_create_config(config_path)?;
     let local_log = LogSink::from_config_path(config_path, &loaded.config);
     let log_sink = log.unwrap_or(&local_log);
 
-    // Fresh configurations already default to the GitHub main registry. Only
-    // fill in an empty value, never replace a registry the user configured.
-    let configured_registry = loaded
-        .config
-        .remote_provider_registry
-        .registry_url
-        .as_deref()
-        .map(str::trim)
-        .unwrap_or("");
-    if configured_registry.is_empty() && loaded.config.remote_provider_registry.sources.is_empty() {
-        loaded.config.remote_provider_registry.registry_url = Some(bundle.registry_url.clone());
-        save_config_to_path(config_path, &loaded.config)?;
-        log_seed(
-            log_sink,
-            LogLevel::Info,
-            &format!(
-                "bundled provider registry aligned url={}",
-                bundle.registry_url
-            ),
-        );
-    }
-
+    // New configs and missing registry fields receive the default at load time.
+    // An explicit null with no sources means the last source was removed.
     if !bundle_registry_is_configured(&loaded.config, &bundle.registry_url) {
         log_seed(
             log_sink,
@@ -212,11 +192,12 @@ mod tests {
     }
 
     fn seed_cache_ids(path: &std::path::PathBuf) -> Vec<String> {
-        let cache = load_remote_provider_catalog_cache(path, &bundled_providers::bundle()
-            .expect("bundle")
-            .registry_url)
-            .expect("valid catalog cache")
-            .expect("catalog cache exists");
+        let cache = load_remote_provider_catalog_cache(
+            path,
+            &bundled_providers::bundle().expect("bundle").registry_url,
+        )
+        .expect("valid catalog cache")
+        .expect("catalog cache exists");
         cache.entries.into_iter().map(|entry| entry.id).collect()
     }
 
@@ -311,11 +292,9 @@ mod tests {
         let temp = tempfile::tempdir().expect("temp dir");
         let path = config_path(&temp);
         let bundle = bundled_providers::bundle().expect("bundle");
-        let cache_path = crate::remote_provider::remote_provider_catalog_cache_path(
-            &path,
-            &bundle.registry_url,
-        )
-        .expect("cache path");
+        let cache_path =
+            crate::remote_provider::remote_provider_catalog_cache_path(&path, &bundle.registry_url)
+                .expect("cache path");
         std::fs::create_dir_all(cache_path.parent().expect("cache dir")).expect("cache dir");
         std::fs::write(&cache_path, "not json").expect("corrupt cache");
 
@@ -347,11 +326,9 @@ mod tests {
                 .as_deref(),
             Some("https://example.com/custom-registry.json")
         );
-        let cache_path = crate::remote_provider::remote_provider_catalog_cache_path(
-            &path,
-            &bundle.registry_url,
-        )
-        .expect("cache path");
+        let cache_path =
+            crate::remote_provider::remote_provider_catalog_cache_path(&path, &bundle.registry_url)
+                .expect("cache path");
         assert!(!cache_path.exists());
     }
 
@@ -405,48 +382,37 @@ mod tests {
         let path = config_path(&temp);
         let bundle = bundled_providers::bundle().expect("bundle");
         let mut config = crate::config::default_config();
-        config.remote_provider_registry.sources = vec![
-            crate::config::RemoteProviderRegistrySource {
+        config.remote_provider_registry.sources =
+            vec![crate::config::RemoteProviderRegistrySource {
                 id: "official".to_string(),
                 name: "Official".to_string(),
                 url: bundle.registry_url.clone(),
                 provider_proxy_url: None,
                 auto_update: true,
                 enabled: false,
-            },
-        ];
+            }];
         crate::config::save_config_to_path(&path, &config).expect("save");
 
         let report = seed_bundled_providers(&path, None).expect("seed");
 
         assert!(report.materialized.is_empty());
-        let cache_path = crate::remote_provider::remote_provider_catalog_cache_path(
-            &path,
-            &bundle.registry_url,
-        )
-        .expect("cache path");
+        let cache_path =
+            crate::remote_provider::remote_provider_catalog_cache_path(&path, &bundle.registry_url)
+                .expect("cache path");
         assert!(!cache_path.exists());
     }
 
     #[test]
-    fn empty_registry_url_is_aligned_to_the_bundle_main_channel() {
+    fn startup_respects_removal_of_the_last_registry() {
         let temp = tempfile::tempdir().expect("temp dir");
         let path = config_path(&temp);
         let mut config = crate::config::default_config();
         config.remote_provider_registry.registry_url = None;
         crate::config::save_config_to_path(&path, &config).expect("save");
 
-        seed_bundled_providers(&path, None).expect("seed");
-
+        let report = seed_bundled_providers(&path, None).expect("seed");
+        assert!(report.materialized.is_empty());
         let loaded = load_or_create_config(&path).expect("load");
-        let bundle = bundled_providers::bundle().expect("bundle");
-        assert_eq!(
-            loaded
-                .config
-                .remote_provider_registry
-                .registry_url
-                .as_deref(),
-            Some(bundle.registry_url.as_str())
-        );
+        assert_eq!(loaded.config.remote_provider_registry.registry_url, None);
     }
 }

@@ -8,7 +8,8 @@ import type {
   RemoteProviderConfig,
   RemoteProviderManifest,
   RemoteProviderParameter,
-  RegistryMigrationResult
+  RegistryMigrationResult,
+  RegistryMigrationTarget
 } from "../types";
 import {
   applyAppUpdate,
@@ -32,7 +33,7 @@ import {
 } from "../lib/api";
 import type { AppUpdateInfo, DevConfigCloneResult, UpdateInfo } from "../lib/api";
 import { mutationMessage } from "../lib/configMutation";
-import { DEFAULT_REMOTE_PROVIDER_TIMEOUT_SECONDS } from "../lib/defaults";
+import { DEFAULT_REMOTE_PROVIDER_REGISTRY_URL, DEFAULT_REMOTE_PROVIDER_TIMEOUT_SECONDS } from "../lib/defaults";
 import { useI18n } from "../i18n";
 import { NetworkProxySettings } from "./NetworkProxySettings";
 import { LocalApiSettings } from "./LocalApiSettings";
@@ -234,7 +235,7 @@ function parameterHintsFromManifest(
 function remoteProviderRegistrySettings(config: AppConfig) {
   return (
     config.remoteProviderRegistry ?? {
-      registryUrl: null,
+      registryUrl: DEFAULT_REMOTE_PROVIDER_REGISTRY_URL,
       providerProxyUrl: null,
       autoUpdate: true
     }
@@ -357,6 +358,10 @@ export function SettingsPanel({
   const hasProviderTimeoutError = config.providers.some(
     (provider) => providerTimeoutSeconds(provider) < 1
   );
+  // A persisted provider operation may reload the whole config. Keep edits
+  // frozen on the account page as well as the two catalog views until then.
+  const providerCatalogBusy = isSaving || reloadRequired || isCheckingProviderUpdates ||
+    isApplyingProviderUpdates || isInstallingProvider || isRemovingProvider;
   const canSave =
     hasChanges &&
     !refreshIntervalError &&
@@ -364,16 +369,10 @@ export function SettingsPanel({
     !logMaxSizeError &&
     !hasProviderTimeoutError &&
     !localApiTokenRequired &&
-    !isSaving &&
-    !reloadRequired;
+    !providerCatalogBusy;
   const isPortableMode = configStorageInfo?.mode === "portable";
   const storageModeLabel = isPortableMode ? t.settings.portableMode : t.settings.appDataMode;
-  const availableUpdateCount = config.providers.filter(
-    (provider) => updateInfo[provider.id]?.available
-  ).length;
-  // The Add page manages installed instances against their saved manifest. A
-  // registry check on the main Providers view can leave an update for the same
-  // id that points at another manifest address; never surface it on Add.
+  // Both views discard checks for a previous binding after a source change.
   const installedUpdateInfo: Record<string, UpdateInfo> = Object.fromEntries(
     Object.entries(updateInfo).filter(([providerId, update]) => {
       if (!update.updateManifestUrl) {
@@ -385,16 +384,9 @@ export function SettingsPanel({
       );
     })
   );
-  // The add/source catalog holds draft edits and starts persisted provider
-  // operations; freeze it while any of them is in flight so a late persisted
-  // config merge cannot overwrite a fresh edit (or vice versa).
-  const providerCatalogBusy =
-    isSaving ||
-    reloadRequired ||
-    isCheckingProviderUpdates ||
-    isApplyingProviderUpdates ||
-    isInstallingProvider ||
-    isRemovingProvider;
+  const availableUpdateCount = config.providers.filter(
+    (provider) => installedUpdateInfo[provider.id]?.available
+  ).length;
 
   useEffect(() => {
     let isMounted = true;
@@ -422,31 +414,29 @@ export function SettingsPanel({
 
   useEffect(() => {
     const providerIds = config.providers
-      .filter((provider) => expandedProviders[provider.id] && !(provider.id in providerManifests))
+      .filter((provider) =>
+        (providerSettingsView === "add" || providerSettingsView === "sources" || expandedProviders[provider.id]) &&
+        !(provider.id in providerManifests)
+      )
       .map((provider) => provider.id);
     if (providerIds.length === 0) {
       return;
     }
 
     let cancelled = false;
-    for (const providerId of providerIds) {
-      void getInstalledRemoteProviderManifest(providerId)
-        .then((manifest) => {
-          if (!cancelled) {
-            setProviderManifests((current) => ({ ...current, [providerId]: manifest }));
-          }
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setProviderManifests((current) => ({ ...current, [providerId]: null }));
-          }
-        });
-    }
+    void Promise.all(providerIds.map(async (id) => {
+      const manifest = await getInstalledRemoteProviderManifest(id).catch(() => null);
+      return [id, manifest] as const;
+    })).then((entries) => {
+      if (!cancelled) {
+        setProviderManifests((current) => ({ ...current, ...Object.fromEntries(entries) }));
+      }
+    });
 
     return () => {
       cancelled = true;
     };
-  }, [config.providers, expandedProviders, providerManifests]);
+  }, [config.providers, expandedProviders, providerManifests, providerSettingsView]);
 
   useEffect(() => {
     function handleSaveShortcut(event: KeyboardEvent) {
@@ -712,48 +702,51 @@ export function SettingsPanel({
     }
   }
 
-  async function handleCheckAllUpdates(installedManifestOnly = false) {
+  async function handleCheckAllUpdates(refreshCatalog?: () => Promise<void>) {
     setRemoteMessage(null);
     setIsCheckingProviderUpdates(true);
+    // Attach the rejection handler immediately, even if account checks take
+    // longer. Per-source failures are shown in their own catalog sections.
+    const catalogRequest = Promise.resolve().then(() => refreshCatalog?.()).catch(() => false);
     try {
-      // Main Providers checks follow registry entries; the Add page's installed
-      // section checks each instance against its saved manifest.
-      const result = installedManifestOnly
+      // The add page refreshes the catalog in parallel with the account checks.
+      const result = refreshCatalog
         ? await checkRemoteUpdates(true)
         : await checkRemoteUpdates();
-      setUpdateInfo(Object.fromEntries(result.map((update) => [update.id, update])));
       const updated = await getConfig();
+      const current = result.filter((update) => updated.providers.some((provider) =>
+        provider.id === update.id && (!update.updateManifestUrl || provider.manifestUrl === update.updateManifestUrl)
+      ));
+      setUpdateInfo(Object.fromEntries(current.map((update) => [update.id, update])));
       acceptPersistedConfig(updated);
       await Promise.all(updated.providers.map((provider) => reloadProviderManifest(provider.id)));
-      const availableCount = result.filter((update) => update.available).length;
-      setRemoteMessage(
-        availableCount > 0
-          ? t.remoteProviders.updatesAvailable(availableCount)
-          : t.remoteProviders.allProvidersUpToDate
-      );
+      const availableCount = current.filter((update) => update.available).length;
+      const failed = current.filter((update) => update.error).length;
+      const incomplete = current.length < updated.providers.length;
+      const summary = failed > 0
+        ? t.remoteProviders.updateChecksFailed(availableCount, failed)
+        : availableCount > 0 ? t.remoteProviders.updatesAvailable(availableCount) : null;
+      setRemoteMessage(incomplete
+        ? [summary, t.remoteProviders.staleUpdateChecks].filter(Boolean).join(" · ")
+        : summary ?? t.remoteProviders.allProvidersUpToDate);
     } catch (error) {
       setUpdateInfo({});
       setRemoteMessage(mutationMessage(error, t.remoteProviders.failedToCheckUpdates));
     } finally {
+      if (await catalogRequest === false) {
+        setRemoteMessage((message) => [message, t.remoteProviders.catalogLoadFailed].filter(Boolean).join(" · "));
+      }
       setIsCheckingProviderUpdates(false);
     }
   }
 
-  async function handleApplyUpdate(
-    providerId: string,
-    updateManifestUrl?: string | null
-  ) {
+  async function handleApplyUpdate(providerId: string) {
+    const update = installedUpdateInfo[providerId];
+    if (!update?.available) return;
     setRemoteMessage(null);
     setIsApplyingProviderUpdates(true);
     try {
-      // Main updates keep their checked registry manifest URL; the Add page
-      // passes null so the backend always applies the instance's saved manifest.
-      await applyRemoteUpdate(
-        providerId,
-        updateManifestUrl === undefined
-          ? updateInfo[providerId]?.updateManifestUrl
-          : updateManifestUrl
-      );
+      await applyRemoteUpdate(providerId, update.updateManifestUrl ?? null);
       setUpdateInfo((current) => {
         const next = { ...current };
         delete next[providerId];
@@ -770,26 +763,26 @@ export function SettingsPanel({
     }
   }
 
-  async function handleApplyAllUpdates() {
+  async function handleApplyAllUpdates(selectedIds?: string[]) {
     const providerIds = config.providers
       .map((provider) => provider.id)
-      .filter((id) => updateInfo[id]?.available);
+      .filter((id) => installedUpdateInfo[id]?.available && (!selectedIds || selectedIds.includes(id)));
     if (providerIds.length === 0) {
       return;
     }
 
     setRemoteMessage(null);
     setIsApplyingProviderUpdates(true);
-    const failures: string[] = [];
+    const failures = new Set<string>();
     try {
       for (const providerId of providerIds) {
         try {
           await applyRemoteUpdate(
             providerId,
-            updateInfo[providerId]?.updateManifestUrl
+            installedUpdateInfo[providerId]?.updateManifestUrl ?? null
           );
-        } catch (error) {
-          failures.push(error instanceof Error ? error.message : providerId);
+        } catch {
+          failures.add(providerId);
         }
       }
       const updated = await getConfig();
@@ -797,14 +790,14 @@ export function SettingsPanel({
       setUpdateInfo((current) => {
         const next = { ...current };
         for (const providerId of providerIds) {
-          delete next[providerId];
+          if (!failures.has(providerId)) delete next[providerId];
         }
         return next;
       });
-      await Promise.all(updated.providers.map((provider) => reloadProviderManifest(provider.id)));
+      await Promise.all(providerIds.filter((id) => !failures.has(id)).map(reloadProviderManifest));
       setRemoteMessage(
-        failures.length > 0
-          ? t.remoteProviders.updateSomeFailed(providerIds.length - failures.length, failures.length)
+        failures.size > 0
+          ? t.remoteProviders.updateSomeFailed(providerIds.length - failures.size, failures.size)
           : t.remoteProviders.updatesApplied(providerIds.length)
       );
     } catch (error) {
@@ -950,14 +943,25 @@ export function SettingsPanel({
 
   async function handleMigrateProviderSource(
     url: string,
-    proxyUrl: string | null
+    proxyUrl: string | null,
+    targets: RegistryMigrationTarget[]
   ): Promise<RegistryMigrationResult | null> {
     return runWithUnsavedChangesProtection(async () => {
-      const result = await migrateRemoteProvidersToRegistry(url, proxyUrl);
-      const updated = await getConfig();
-      acceptPersistedConfig(updated);
-      await Promise.all(updated.providers.map((provider) => reloadProviderManifest(provider.id)));
-      return result;
+      setIsInstallingProvider(true);
+      setRemoteMessage(null);
+      try {
+        const result = await migrateRemoteProvidersToRegistry(url, proxyUrl, targets);
+        setUpdateInfo((current) => {
+          const next = { ...current };
+          for (const id of result.migrated) delete next[id];
+          return next;
+        });
+        acceptPersistedConfig(await getConfig());
+        await Promise.all(result.migrated.map(reloadProviderManifest));
+        return result;
+      } finally {
+        setIsInstallingProvider(false);
+      }
     });
   }
 
@@ -1479,33 +1483,17 @@ function renderUnsavedChangesDialog() {
             view={providerSettingsView}
             registrySettings={remoteProviderRegistrySettings(config)}
             installedProviders={config.providers}
+            installedManifests={providerManifests}
             updateInfo={installedUpdateInfo}
             managementMessage={remoteMessage}
-            onConfigureProvider={(providerId) =>
-              requestOpenProviderSetup(providerId, "add")
-            }
-            onRemoveProvider={(providerId) => {
-              const provider = config.providers.find((item) => item.id === providerId);
-              if (provider) {
-                void runWithUnsavedChangesProtection(() =>
-                  handleRemoveProvider(provider)
-                );
-              }
-            }}
-            onApplyUpdate={(providerId) => {
+            onApplyUpdates={(ids) => {
               void runWithUnsavedChangesProtection(() =>
-                handleApplyUpdate(providerId, null)
+                ids.length === 1 ? handleApplyUpdate(ids[0]) : handleApplyAllUpdates(ids)
               );
             }}
-            onToggleProviderEnabled={(providerId, enabled) => {
-              const provider = config.providers.find((item) => item.id === providerId);
-              if (provider) {
-                updateRemoteProvider(provider, { enabled });
-              }
-            }}
-            onCheckUpdates={() => {
+            onCheckUpdates={(refreshCatalog) => {
               void runWithUnsavedChangesProtection(() =>
-                handleCheckAllUpdates(true)
+                handleCheckAllUpdates(refreshCatalog)
               );
             }}
             checkingUpdates={isCheckingProviderUpdates}
@@ -1606,7 +1594,7 @@ function renderUnsavedChangesDialog() {
       {/* Read-only while a save is in flight (an in-flight edit would be
           silently dropped by the authoritative result) and while a reload is
           required. */}
-      <fieldset className="settings-fieldset" disabled={isSaving || reloadRequired}>
+      <fieldset className="settings-fieldset" disabled={providerCatalogBusy}>
       <div
         className="settings-content"
         role="tabpanel"
@@ -2093,7 +2081,13 @@ function renderUnsavedChangesDialog() {
                     {t.providerSetup.configure}
                   </button>
                 )}
-                {updateInfo[provider.id]?.available ? (
+                {installedUpdateInfo[provider.id]?.error ? (
+                  <span className="settings-error" data-testid={`provider-update-error-${provider.id}`}
+                    title={installedUpdateInfo[provider.id].error ?? undefined}>
+                    {t.remoteProviders.failedToCheckUpdates}
+                  </span>
+                ) : null}
+                {installedUpdateInfo[provider.id]?.available ? (
                   <button
                     type="button"
                     className="button-primary button-compact"
@@ -2178,7 +2172,7 @@ function renderUnsavedChangesDialog() {
                       <span title={provider.manifestUrl}>{t.remoteProviders.manifestUrl}: {provider.manifestUrl}</span>
                     </div>
                     <label>
-                      {t.settings.name}
+                      {t.providerSetup.accountName}
                       <input
                         value={provider.name}
                         onChange={(event) => updateProviderName(provider.id, event.currentTarget.value)}

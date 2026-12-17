@@ -274,6 +274,7 @@ export type RemoteProviderRegistrySource = {
 export type RemoteProviderCatalogEntry = {
   id: string;
   displayName: string;
+  permissions?: string[];
   version?: string | null;
   description?: string | null;
   providerUrl: string;
@@ -288,6 +289,13 @@ export type RemoteProviderCatalogResult = {
   fromCache: boolean;
   cachedAt?: string | null;
   refreshError?: string | null;
+};
+
+export type RegistryMigrationTarget = {
+  id: string;
+  fromManifestUrl: string;
+  manifestUrl: string;
+  checksum: string;
 };
 
 export type RegistryMigrationFailure = {
@@ -383,11 +391,20 @@ export type ProxyTestResult = {
   errorKind?: ProxyTestErrorKind | null;
 };
 
+export type ProviderInstallSource = {
+  type: "registry" | "url" | "local";
+  manifestId: string;
+  registryId?: string | null;
+  registryName?: string | null;
+  registryUrl?: string | null;
+};
+
 export type RemoteProviderConfig = {
   id: string;
   name: string;
   enabled: boolean;
   kind: "remote";
+  installSource?: ProviderInstallSource | null;
   version?: string | null;
   manifestUrl: string;
   sourceUrl: string;
