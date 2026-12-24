@@ -1,0 +1,42 @@
+{
+  "id": "kimi-coding",
+  "name": "Kimi Coding",
+  "status": "ok",
+  "source": "remote",
+  "updatedAt": "<dynamic>",
+  "windows": [
+    {
+      "id": "300-minute",
+      "label": "5h",
+      "used": 5,
+      "remaining": 95,
+      "limit": 100,
+      "unit": null,
+      "usedPercent": 5,
+      "remainingPercent": 95,
+      "resetAt": "2026-12-24T12:00:00Z",
+      "confidence": "exact"
+    },
+    {
+      "id": "monthly",
+      "label": "Monthly limit",
+      "used": 25.29,
+      "remaining": 74.71,
+      "limit": 100,
+      "unit": null,
+      "usedPercent": 25.29,
+      "remainingPercent": 74.71,
+      "resetAt": "2027-01-01T00:00:00Z",
+      "confidence": "exact"
+    }
+  ],
+  "metadata": {
+    "region": null,
+    "membershipLevel": null,
+    "authMethod": null,
+    "authScope": null,
+    "subType": null,
+    "parallelLimit": null
+  },
+  "error": null
+}

@@ -8,11 +8,19 @@ function main(qb) {
   );
   if (fiveHour && fiveHour.detail) {
     windows.push(windowFromUsage("300-minute", "5h", fiveHour.detail, { unknownMeansFull: true }));
+  } else {
+    const fiveHourRatio = ratioUsage(raw.usages && raw.usages.limit_5h);
+    if (fiveHourRatio) {
+      windows.push(windowFromRatio("300-minute", "5h", fiveHourRatio));
+    }
   }
   if (raw.usage) {
     windows.push(windowFromUsage("usage", "Weekly limit", raw.usage));
   }
-  if (raw.totalQuota) {
+  const monthly = selectMonthlyUsage(raw.usages);
+  if (monthly) {
+    windows.push(windowFromRatio("monthly", "Monthly limit", monthly));
+  } else if (raw.totalQuota) {
     const limit = numberOrNull(raw.totalQuota.limit);
     const remaining = numberOrNull(raw.totalQuota.remaining);
     windows.push({
@@ -81,8 +89,40 @@ function windowFromUsage(id, label, usage, options) {
     unit: null,
     usedPercent: percentages.usedPercent,
     remainingPercent: percentages.remainingPercent,
-    resetAt: usage.resetTime || null,
+    resetAt: usage.resetTime || usage.reset_time || null,
     confidence: percentages.estimated ? "estimated" : "exact"
+  };
+}
+
+function selectMonthlyUsage(usages) {
+  const candidates = [usages && usages.limit_month_total, usages && usages.limit_month_code];
+  return candidates.map(ratioUsage).find(Boolean) || null;
+}
+
+function ratioUsage(usage) {
+  if (!usage || typeof usage !== "object") return null;
+  const ratio = numberOrNull(usage.used_ratio);
+  if (ratio === null) return null;
+  return {
+    ratio,
+    resetAt: usage.reset_time || usage.resetTime || null
+  };
+}
+
+function windowFromRatio(id, label, usage) {
+  const usedPercent = clampPercent(roundPercent(usage.ratio * 100));
+  const remainingPercent = clampPercent(roundPercent(100 - usedPercent));
+  return {
+    id,
+    label,
+    remaining: remainingPercent,
+    used: usedPercent,
+    limit: 100,
+    unit: null,
+    usedPercent,
+    remainingPercent,
+    resetAt: usage.resetAt,
+    confidence: "exact"
   };
 }
 
@@ -103,6 +143,10 @@ function percentagesFromUsage(values, options) {
 
 function clampPercent(value) {
   return Math.min(100, Math.max(0, value));
+}
+
+function roundPercent(value) {
+  return Math.round(value * 100) / 100;
 }
 
 function numberOrNull(value) {

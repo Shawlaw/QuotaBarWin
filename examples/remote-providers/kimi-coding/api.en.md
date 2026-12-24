@@ -15,7 +15,7 @@ This file documents the request, response shape, and field mapping used by `kimi
 
 ## Response Shape
 
-The current parser depends on these fields:
+The endpoint currently has two response shapes. Legacy plans return a top-level `usage` weekly block. New plans omit that field and expose a monthly ratio in `usages`. The parser supports both shapes.
 
 ```json
 {
@@ -38,6 +38,20 @@ The current parser depends on these fields:
     "remaining": "85",
     "limit": "100",
     "resetTime": "2026-06-12T02:35:14.207781Z"
+  },
+  "usages": {
+    "limit_5h": {
+      "used_ratio": 0.05,
+      "reset_time": "2026-06-07T16:35:14.207781Z"
+    },
+    "limit_month_total": {
+      "used_ratio": 0.2529,
+      "reset_time": "2026-07-01T00:00:00Z"
+    },
+    "limit_month_code": {
+      "used_ratio": 0.2,
+      "reset_time": "2026-07-01T00:00:00Z"
+    }
   },
   "totalQuota": {
     "limit": "100",
@@ -69,8 +83,12 @@ The current parser depends on these fields:
 | `limits[].detail.remaining` | `windows[].remaining` | Converted to a number and used for remaining percentage. |
 | `limits[].detail.limit` | `windows[].limit` | Converted to a number and used with `used` or `remaining` for percentages. |
 | `limits[].detail.resetTime` | `windows[].resetAt` | Used as the ISO timestamp. |
-| `usage` | `windows[].id = "usage"` | Mapped to `Weekly limit`. |
-| `totalQuota.limit - totalQuota.remaining` | `windows[].id = "total-quota"` `used` | Total quota emits absolute usage only. |
+| `usages.limit_5h.used_ratio` | `windows[].id = "300-minute"` | Used when the 300-minute `limits[]` entry is absent. The ratio is multiplied by 100, with `limit` fixed at 100. |
+| `usage` | `windows[].id = "usage"` | The legacy weekly window, mapped to `Weekly limit`. No weekly window is created when this field is absent. |
+| `usages.limit_month_total.used_ratio` | `windows[].id = "monthly"` | The new monthly shared quota. The ratio is multiplied by 100 for `used` and `usedPercent`, with `limit` fixed at 100. |
+| `usages.limit_month_code.used_ratio` | `windows[].id = "monthly"` | Monthly Kimi Code fallback when `limit_month_total` is missing or invalid. |
+| `usages.*.reset_time` | `windows[].resetAt` | Snake-case reset time used by the new response. |
+| `totalQuota.limit - totalQuota.remaining` | `windows[].id = "total-quota"` `used` | The legacy total quota emits absolute usage. It is skipped when a monthly ratio was parsed. |
 | `user.region` | `metadata.region` | Account region. |
 | `user.membership.level` | `metadata.membershipLevel` | Membership level. |
 | `authentication.method` | `metadata.authMethod` | Auth method. |
@@ -85,7 +103,8 @@ If the 300-minute window has no `used`, `remaining`, or `limit`, the script trea
 | Window ID | Label | Source |
 |-----------|-------|--------|
 | `300-minute` | `5h` | The 300-minute entry in `limits[].detail`. |
-| `usage` | `Weekly limit` | Top-level `usage`. |
+| `usage` | `Weekly limit` | Legacy top-level `usage`, only when present. |
+| `monthly` | `Monthly limit` | `usages.limit_month_total`, falling back to `limit_month_code` when missing or invalid. Ratios are rounded to two decimal places as percentages. |
 | `total-quota` | `Total quota` | Top-level `totalQuota`. |
 
 ## Errors And Status

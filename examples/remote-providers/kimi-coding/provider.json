@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "kimi-coding",
   "displayName": "Kimi Coding Usage",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "minAppVersion": "1.1.0",
   "description": "Kimi coding quota usage via remote provider script.",
   "runtime": "builtin-js",
@@ -12,9 +12,10 @@
   "permissions": ["env:KIMI_API_KEY", "net:https://api.kimi.com"],
   "defaultConfig": {
     "name": "Kimi",
-    "visibleWindowIds": ["300-minute", "usage"],
+    "visibleWindowIds": ["300-minute", "monthly", "usage"],
     "windowLabelOverrides": {
       "300-minute": "5小时限",
+      "monthly": "月额度",
       "usage": "周限"
     },
     "envVars": {
@@ -33,6 +34,6 @@
     }
   ],
   "checksums": {
-    "source": "sha256:9fa475667789c4cfbef7f3da2947abeb853d1316e1e32464ac85fbc926221dfd"
+    "source": "sha256:0ace7f87c394a28bc0d332cea7e3f15804c6c74d4956582dd93af96ffcc91160"
   }
 }

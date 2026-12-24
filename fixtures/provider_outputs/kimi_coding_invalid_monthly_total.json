@@ -1,0 +1,25 @@
+{
+  "limits": [
+    {
+      "window": {
+        "duration": 300,
+        "timeUnit": "TIME_UNIT_MINUTE"
+      },
+      "detail": {
+        "limit": "100",
+        "used": "0",
+        "remaining": "100",
+        "resetTime": "2026-12-24T12:00:00Z"
+      }
+    }
+  ],
+  "usages": {
+    "limit_month_total": {
+      "used_ratio": "not-a-number"
+    },
+    "limit_month_code": {
+      "used_ratio": 1.25,
+      "reset_time": "2027-01-01T00:00:00Z"
+    }
+  }
+}
