@@ -55,7 +55,7 @@ jobs:
       # Cross-process refresh tests use the same release CLI that enters the
       # portable archive. The test helper receives its path explicitly because
       # cargo's target layout differs between local and hosted runners.
-      - name: Build release CLI for backend tests
+      - name: Build CLI companion for backend tests
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.run_tests)
         run: cargo build --manifest-path src-tauri/Cargo.toml --release --bin quotabarwin-cli
 
