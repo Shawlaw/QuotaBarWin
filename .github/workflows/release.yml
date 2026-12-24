@@ -52,6 +52,13 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.run_tests)
         run: npm run test -- --run
 
+      # refresh_pipeline_tests launches the CLI companion from the debug
+      # target directory. Build it before the backend test suite on a clean
+      # runner, then build the release companion below for the portable zip.
+      - name: Build CLI test companion
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.run_tests)
+        run: cargo build --manifest-path src-tauri/Cargo.toml --bin quotabarwin-cli
+
       - name: Test backend
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.run_tests)
         run: cargo test --manifest-path src-tauri/Cargo.toml -- --test-threads=1
