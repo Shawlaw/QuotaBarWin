@@ -2,6 +2,13 @@
 
 This file records user-visible changes in QuotaBarWin. Simplified Chinese counterpart: [CHANGELOG.md](CHANGELOG.md).
 
+## [1.14.0] - 2026-12-25
+
+### Fixed
+
+- Fixed Kimi Coding quota parsing for the new plan response. The Provider now supports both response shapes, falls back to the Kimi Code monthly quota when the shared monthly value is missing or invalid, and keeps the legacy weekly and total-quota data compatible.<!-- 14f16ff -->
+- Applying a Provider update now merges newly declared quota windows while preserving the account's existing order, labels, and hidden choices. New windows follow the manifest defaults, show-all accounts remain show-all, and successful updates write a structured audit log without credentials or account identifiers.<!-- 4c5f04f -->
+
 ## [1.13.0] - 2026-12-17
 
 ### Added
