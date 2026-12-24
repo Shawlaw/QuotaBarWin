@@ -2486,6 +2486,11 @@ fn apply_remote_update_at_path(
     }
     let installed_manifest_id =
         installed_provider_manifest_id(&provider_dir, id, install_source.as_ref());
+    // Keep the previous manifest around so presentation defaults can distinguish
+    // newly introduced windows from windows the user hid after an earlier update.
+    let previous_manifest = load_cached_manifest(&provider_dir)
+        .ok()
+        .filter(|manifest| manifest.id == installed_manifest_id);
     let mut registry_cache: HashMap<String, Option<ProviderRegistry>> = HashMap::new();
     let protection = resolve_registry_manifest_protection(
         &saved_manifest_url,
@@ -2687,6 +2692,9 @@ fn apply_remote_update_at_path(
                 "The Provider update is no longer available. Check for updates again.".to_string(),
             );
         }
+        let provider =
+            find_provider_config_mut(config, id).ok_or_else(|| "provider not found".to_string())?;
+        apply_manifest_window_defaults(provider, previous_manifest.as_ref(), &manifest);
         let ProviderConfig::Remote {
             trusted_checksum,
             source_url: config_source_url,
@@ -2696,7 +2704,7 @@ fn apply_remote_update_at_path(
             updated_at,
             last_checked_at,
             ..
-        } = find_provider_config_mut(config, id).ok_or_else(|| "provider not found".to_string())?;
+        } = provider;
         // `manifest_url` and `install_source` are intentionally untouched:
         // applying an update never rebinds the account to another source.
         *trusted_checksum = Some(compute_checksum(&source));
@@ -2725,12 +2733,99 @@ fn apply_remote_update_at_path(
         );
         error
     })?;
+    let manifest_version = manifest.version.as_deref().unwrap_or("unknown");
+    let source_checksum = manifest.checksums.source.as_deref().unwrap_or("missing");
+    let visible_window_ids = if manifest.default_config.visible_window_ids.is_empty() {
+        "<all>".to_string()
+    } else {
+        manifest.default_config.visible_window_ids.join(",")
+    };
+    let account_visible_window_ids = match load_or_create_config(path) {
+        Ok(loaded) => match find_provider_config(&loaded.config, id) {
+            Some(ProviderConfig::Remote {
+                visible_window_ids, ..
+            }) if visible_window_ids.is_empty() => "<all>".to_string(),
+            Some(ProviderConfig::Remote {
+                visible_window_ids, ..
+            }) => visible_window_ids.join(","),
+            _ => "<unavailable>".to_string(),
+        },
+        Err(_) => "<unavailable>".to_string(),
+    };
+    let cache_healthy = remote_provider_cache_is_healthy(&provider_dir);
+    log_remote(
+        &log,
+        LogLevel::Info,
+        &format!(
+            "remote provider script update succeeded id={} manifestId={} version={} runtime={} entry={} sourceChecksum={} cacheHealthy={} manifestVisibleWindowIds={} accountVisibleWindowIds={}",
+            id,
+            manifest.id,
+            manifest_version,
+            manifest.runtime,
+            manifest.entry,
+            source_checksum,
+            cache_healthy,
+            visible_window_ids,
+            account_visible_window_ids,
+        ),
+    );
     log_remote(
         &log,
         LogLevel::Info,
         &format!("remote update apply finished id={id}"),
     );
     Ok(())
+}
+
+/// Merge presentation defaults introduced by a Provider update.
+///
+/// Existing ordering, labels, and hidden choices belong to the account and are
+/// preserved. A window is added automatically only when it is new relative to
+/// the cached manifest. Legacy manifests did not persist window defaults, so a
+/// missing previous default list is treated as the first update that can seed
+/// the manifest's new windows. Once a window has appeared in a manifest, a
+/// later manual hide is respected.
+fn apply_manifest_window_defaults(
+    provider: &mut ProviderConfig,
+    previous_manifest: Option<&ProviderManifest>,
+    manifest: &ProviderManifest,
+) {
+    let ProviderConfig::Remote {
+        window_label_overrides,
+        visible_window_ids,
+        ..
+    } = provider;
+
+    for (window_id, label) in &manifest.default_config.window_label_overrides {
+        window_label_overrides
+            .entry(window_id.clone())
+            .or_insert_with(|| label.clone());
+    }
+
+    // An empty list means "show every window", so it already includes newly
+    // introduced windows and does not need to be rewritten.
+    if visible_window_ids.is_empty() || manifest.default_config.visible_window_ids.is_empty() {
+        return;
+    }
+
+    let previous_default_ids = previous_manifest
+        .map(|previous| &previous.default_config.visible_window_ids)
+        .cloned()
+        .unwrap_or_default();
+
+    for window_id in &manifest.default_config.visible_window_ids {
+        let is_new_default = !previous_default_ids
+            .iter()
+            .any(|previous| previous == window_id);
+        if is_new_default
+            && !window_id.trim().is_empty()
+            && !visible_window_ids
+                .iter()
+                .any(|current| current == window_id)
+        {
+            visible_window_ids.push(window_id.clone());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3680,6 +3775,128 @@ mod tests {
             setup_last_tested_at: None,
             install_source: None,
         }
+    }
+
+    fn manifest_with_windows(version: &str, windows: &[(&str, &str)]) -> ProviderManifest {
+        let labels = windows
+            .iter()
+            .map(|(id, label)| (id.to_string(), label.to_string()))
+            .collect::<HashMap<_, _>>();
+        let visible_window_ids = windows
+            .iter()
+            .map(|(id, _)| id.to_string())
+            .collect::<Vec<_>>();
+        ProviderManifest {
+            schema_version: 2,
+            id: "kimi-coding".to_string(),
+            display_name: "Kimi Coding Usage".to_string(),
+            version: Some(version.to_string()),
+            description: None,
+            min_app_version: Some("1.1.0".to_string()),
+            runtime: "builtin-js".to_string(),
+            entry: "provider.js".to_string(),
+            required_env_vars: Vec::new(),
+            output: "provider-snapshot-v1".to_string(),
+            permissions: Vec::new(),
+            default_config: crate::remote_provider::ManifestDefaultConfig {
+                window_label_overrides: labels,
+                visible_window_ids,
+                ..Default::default()
+            },
+            parameters: Vec::new(),
+            auth: None,
+            checksums: Default::default(),
+        }
+    }
+
+    #[test]
+    fn provider_update_adds_new_manifest_windows_without_resetting_account_choices() {
+        let previous =
+            manifest_with_windows("1.2.1", &[("300-minute", "5小时限"), ("usage", "周限")]);
+        let next = manifest_with_windows(
+            "1.3.0",
+            &[
+                ("300-minute", "5小时限"),
+                ("monthly", "月额度"),
+                ("usage", "周限"),
+            ],
+        );
+        let mut provider =
+            remote_provider("kimi-coding", "Kimi", "https://example.com/provider.json");
+        let ProviderConfig::Remote {
+            visible_window_ids,
+            window_label_overrides,
+            ..
+        } = &mut provider;
+        visible_window_ids.extend(["300-minute".to_string(), "usage".to_string()]);
+        window_label_overrides.insert("usage".to_string(), "我的周限".to_string());
+
+        apply_manifest_window_defaults(&mut provider, Some(&previous), &next);
+
+        let ProviderConfig::Remote {
+            visible_window_ids,
+            window_label_overrides,
+            ..
+        } = provider;
+        assert_eq!(visible_window_ids, vec!["300-minute", "usage", "monthly"]);
+        assert_eq!(
+            window_label_overrides.get("usage"),
+            Some(&"我的周限".to_string())
+        );
+        assert_eq!(
+            window_label_overrides.get("monthly"),
+            Some(&"月额度".to_string())
+        );
+    }
+
+    #[test]
+    fn provider_update_does_not_restore_a_previously_hidden_window() {
+        let previous =
+            manifest_with_windows("1.2.1", &[("300-minute", "5小时限"), ("usage", "周限")]);
+        let next = manifest_with_windows(
+            "1.3.0",
+            &[
+                ("300-minute", "5小时限"),
+                ("monthly", "月额度"),
+                ("usage", "周限"),
+            ],
+        );
+        let mut provider =
+            remote_provider("kimi-coding", "Kimi", "https://example.com/provider.json");
+        let ProviderConfig::Remote {
+            visible_window_ids, ..
+        } = &mut provider;
+        visible_window_ids.push("300-minute".to_string());
+
+        apply_manifest_window_defaults(&mut provider, Some(&previous), &next);
+
+        let ProviderConfig::Remote {
+            visible_window_ids, ..
+        } = provider;
+        assert_eq!(visible_window_ids, vec!["300-minute", "monthly"]);
+    }
+
+    #[test]
+    fn provider_update_preserves_show_all_accounts() {
+        let previous =
+            manifest_with_windows("1.2.1", &[("300-minute", "5小时限"), ("usage", "周限")]);
+        let next = manifest_with_windows(
+            "1.3.0",
+            &[
+                ("300-minute", "5小时限"),
+                ("monthly", "月额度"),
+                ("usage", "周限"),
+            ],
+        );
+        let mut provider =
+            remote_provider("kimi-coding", "Kimi", "https://example.com/provider.json");
+
+        apply_manifest_window_defaults(&mut provider, Some(&previous), &next);
+
+        let ProviderConfig::Remote {
+            visible_window_ids, ..
+        } = provider;
+        assert!(visible_window_ids.is_empty());
     }
 
     #[test]
