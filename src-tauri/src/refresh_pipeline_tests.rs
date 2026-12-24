@@ -197,14 +197,21 @@ fn parse_time(text: &str) -> DateTime<FixedOffset> {
 // Processes
 // ---------------------------------------------------------------------------
 
-/// `<target>/<profile>/quotabarwin-cli.exe`, the binary `cargo test` builds
-/// for integration tests (it is a `[[bin]]` of this package). Found by walking
-/// up from `OUT_DIR` (and, as a fallback, from the test executable) to the
-/// first ancestor directory that holds the binary: the depth of `OUT_DIR`
-/// differs between cargo layouts (`build/<pkg>-<hash>/out` locally,
-/// `build/<pkg>/<hash>/out` on the GitHub runner), and the unit-test executable
-/// itself may live under `build/` rather than `deps/`.
+/// Resolve the CLI companion used by cross-process tests. Release CI supplies
+/// `QUOTABARWIN_CLI_PATH` so these tests exercise the exact release binary that
+/// will enter the portable archive. Local runs retain the cargo target search
+/// fallback for convenience.
 fn cli_binary_path() -> PathBuf {
+    if let Some(path) = std::env::var_os("QUOTABARWIN_CLI_PATH").map(PathBuf::from) {
+        if path.is_file() {
+            return path;
+        }
+        panic!(
+            "QUOTABARWIN_CLI_PATH does not point to a file: {}",
+            path.display()
+        );
+    }
+
     fn find_from(start: Option<PathBuf>, max_levels: usize) -> Option<PathBuf> {
         let mut dir = start?;
         for _ in 0..max_levels {

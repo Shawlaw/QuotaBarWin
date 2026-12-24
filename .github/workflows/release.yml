@@ -52,15 +52,17 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.run_tests)
         run: npm run test -- --run
 
-      # refresh_pipeline_tests launches the CLI companion from the debug
-      # target directory. Build it before the backend test suite on a clean
-      # runner, then build the release companion below for the portable zip.
-      - name: Build CLI test companion
+      # Cross-process refresh tests use the same release CLI that enters the
+      # portable archive. The test helper receives its path explicitly because
+      # cargo's target layout differs between local and hosted runners.
+      - name: Build release CLI for backend tests
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.run_tests)
-        run: cargo build --manifest-path src-tauri/Cargo.toml --bin quotabarwin-cli
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release --bin quotabarwin-cli
 
       - name: Test backend
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.run_tests)
+        env:
+          QUOTABARWIN_CLI_PATH: ${{ github.workspace }}/src-tauri/target/release/quotabarwin-cli.exe
         run: cargo test --manifest-path src-tauri/Cargo.toml -- --test-threads=1
 
       - name: Build Tauri app
@@ -78,9 +80,6 @@ jobs:
             echo "::error::tauri.conf.json identifier is '$identifier', expected com.quotabarwin.app"
             exit 1
           fi
-
-      - name: Build CLI companion
-        run: cargo build --manifest-path src-tauri/Cargo.toml --release --bin quotabarwin-cli
 
       - name: Build update helper
         run: cargo build --manifest-path src-tauri/Cargo.toml --release --bin quotabarwin-updater
