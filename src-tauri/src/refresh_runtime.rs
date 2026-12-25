@@ -223,9 +223,7 @@ pub fn refresh_and_wait(
     let coordinator = coordinator();
     let ticket: Ticket = coordinator.request(config_path, scope, reason)?;
     let FinalizedRefresh {
-        snapshot,
-        error,
-        ..
+        snapshot, error, ..
     } = coordinator.await_ticket(config_path, ticket, None);
     match (error, snapshot) {
         (Some(error), _) => Err(error),
@@ -237,7 +235,9 @@ pub fn refresh_and_wait(
 /// Legacy cached read: the latest accepted (possibly mixed old/new) snapshot,
 /// or `None` before any data exists.
 pub fn cached_snapshot(config_path: &Path) -> Result<Option<crate::quota::AppSnapshot>, String> {
-    coordinator().read_view(config_path).map(|view| view.snapshot)
+    coordinator()
+        .read_view(config_path)
+        .map(|view| view.snapshot)
 }
 
 /// Config writers call this after a save, outside `CONFIG_WRITE_MUTEX`.

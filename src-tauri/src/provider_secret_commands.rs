@@ -39,9 +39,7 @@ fn audit_secret_access(
         &log_path_for_config_path(config_path),
         LogLevel::Info,
         "secret.access",
-        &format!(
-            "event={event} provider={provider_id} parameter={parameter_name} result={result}"
-        ),
+        &format!("event={event} provider={provider_id} parameter={parameter_name} result={result}"),
         DEFAULT_LOG_MAX_BYTES,
     );
 }

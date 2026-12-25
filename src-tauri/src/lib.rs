@@ -67,7 +67,6 @@ pub use app_update::{
     AppUpdateNavigationState, AppUpdateState,
 };
 pub use cli::run_cli;
-pub use main_window_close::acknowledge_main_window_close;
 pub use config::{
     dev_clone_release_config, dev_preview_clone_source, dev_restart_app, get_config,
     get_config_storage_info, migrate_config_file, open_config_folder, open_remote_provider_guide,
@@ -78,6 +77,7 @@ pub use local_api::{
     get_local_api_access_token, get_local_api_status, list_local_api_network_interfaces,
     set_local_api_access_token,
 };
+pub use main_window_close::acknowledge_main_window_close;
 pub use provider_setup::{get_provider_setup, save_provider_setup, test_provider_setup};
 pub use proxy::{test_network_proxy, ProxyConfig, ProxyKind};
 pub use quota::{

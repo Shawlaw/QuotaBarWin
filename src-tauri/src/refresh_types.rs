@@ -748,13 +748,21 @@ mod tests {
         // Two not-yet-existing levels under a differently spelled (recased)
         // existing base: the key must not change once they are created.
         let recased_base = PathBuf::from(base.to_string_lossy().to_uppercase());
-        let missing = recased_base.join("Fresh").join("profile").join("config.quotaBarWin.json");
+        let missing = recased_base
+            .join("Fresh")
+            .join("profile")
+            .join("config.quotaBarWin.json");
         let before = context_key(&missing);
         std::fs::create_dir_all(missing.parent().expect("parent")).expect("create dirs");
         assert_eq!(before, context_key(&missing));
         assert_eq!(
             context_key(&missing),
-            context_key(&base.join("fresh").join("PROFILE").join("config.quotaBarWin.json")),
+            context_key(
+                &base
+                    .join("fresh")
+                    .join("PROFILE")
+                    .join("config.quotaBarWin.json")
+            ),
             "spelling of the existing and the fresh components does not matter"
         );
         assert!(before.contains("fresh"), "{before}");
@@ -774,10 +782,7 @@ mod tests {
             // escaping, which cmd would otherwise see as literal backslashes.
             let output = std::process::Command::new("cmd")
                 .raw_arg("/C")
-                .raw_arg(format!(
-                    "for %I in (\"{}\") do @echo %~sI",
-                    path.display()
-                ))
+                .raw_arg(format!("for %I in (\"{}\") do @echo %~sI", path.display()))
                 .output()
                 .ok()?;
             if !output.status.success() {

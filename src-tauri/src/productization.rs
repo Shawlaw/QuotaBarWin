@@ -58,10 +58,9 @@ fn dev_config_swaps_identity_with_a_complete_window() {
 #[test]
 fn dev_e2e_channel_has_a_dedicated_non_release_identity() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let e2e_config = fs::read_to_string(root.join("tauri.e2e.dev.conf.json"))
-        .expect("dev E2E config");
-    let value: serde_json::Value =
-        serde_json::from_str(&e2e_config).expect("json dev E2E config");
+    let e2e_config =
+        fs::read_to_string(root.join("tauri.e2e.dev.conf.json")).expect("dev E2E config");
+    let value: serde_json::Value = serde_json::from_str(&e2e_config).expect("json dev E2E config");
     let identifier = value
         .get("identifier")
         .and_then(serde_json::Value::as_str)
@@ -242,7 +241,10 @@ fn release_workflow_yaml_is_valid() {
     let build_step = workflow
         .find("run: npm run tauri -- build --no-bundle")
         .expect("build step");
-    assert!(audit_step < build_step, "audit must run before the release build");
+    assert!(
+        audit_step < build_step,
+        "audit must run before the release build"
+    );
     // Commit references in the CHANGELOG section are stripped from the
     // published notes, the same way the audit's normalizePublishedNotes does.
     assert!(workflow.contains("'(?s)<!--.*?-->'"));

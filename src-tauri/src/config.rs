@@ -2118,7 +2118,9 @@ type ProviderRefreshSignature<'a> = (
 ///
 /// Also the input of the per-instance refresh generation (`docs/refresh-pipeline.md`
 /// §3): a change to any of these fields invalidates in-flight results.
-pub(crate) fn provider_refresh_signature(provider: &ProviderConfig) -> ProviderRefreshSignature<'_> {
+pub(crate) fn provider_refresh_signature(
+    provider: &ProviderConfig,
+) -> ProviderRefreshSignature<'_> {
     let ProviderConfig::Remote {
         version,
         manifest_url,
@@ -4769,10 +4771,9 @@ mod tests {
             "token",
         )
         .expect("write secret");
-        let session_file = Path::new("secrets/providers/inst")
-            .join(crate::provider_auth::SESSION_FILE_NAME);
-        fs::write(source.join(&session_file), "encrypted fixture")
-            .expect("write session fixture");
+        let session_file =
+            Path::new("secrets/providers/inst").join(crate::provider_auth::SESSION_FILE_NAME);
+        fs::write(source.join(&session_file), "encrypted fixture").expect("write session fixture");
         fs::write(
             source
                 .join("providers")
@@ -5230,8 +5231,8 @@ mod tests {
         next.low_quota_warning_threshold = 0.42;
         let mut rebased = base.clone();
         for _ in 0..10 {
-            let (merged, _) = merge_and_save_config_at_path(&path, Some(&rebased), &next)
-                .expect("merge save");
+            let (merged, _) =
+                merge_and_save_config_at_path(&path, Some(&rebased), &next).expect("merge save");
             rebased = merged.clone();
             next = merged;
         }

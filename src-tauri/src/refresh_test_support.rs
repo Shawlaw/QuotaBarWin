@@ -1159,10 +1159,7 @@ mod tests {
         assert!(task.previous_group.is_empty() && task.recovery_messages.is_empty());
         assert!(task.global_proxy.is_none());
         assert_eq!(task.log_level, "info");
-        assert_eq!(
-            task.log_max_bytes,
-            crate::config::DEFAULT_LOG_MAX_BYTES
-        );
+        assert_eq!(task.log_max_bytes, crate::config::DEFAULT_LOG_MAX_BYTES);
         let cloned = task.clone();
         assert_eq!(cloned.instance_id, task.instance_id);
         assert_eq!(cloned.queued_at, task.queued_at);

@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     logger::{LogLevel, LogSink},
-    proxy::build_http_client,
     provider_auth::{self, AuthSpec, SESSION_PERMISSION},
+    proxy::build_http_client,
     redact::{redact_sensitive, redact_sensitive_values},
     remote_provider::ProviderManifest,
 };
@@ -377,9 +377,9 @@ impl BuiltinJsHost {
                     .to_string(),
             );
         }
-        self.auth_spec
-            .as_ref()
-            .ok_or_else(|| "builtin-js session access needs an auth block in the manifest".to_string())
+        self.auth_spec.as_ref().ok_or_else(|| {
+            "builtin-js session access needs an auth block in the manifest".to_string()
+        })
     }
 
     /// `qb.auth.signedIn()`: whether this instance has a connected session.
@@ -393,13 +393,19 @@ impl BuiltinJsHost {
 
     /// `qb.auth.request(url, options)`: the `qb.http.request` contract with
     /// the stored sign-in session attached by the host.
-    fn authenticated_http_request(&self, raw_url: &str, raw_options: &str) -> Result<String, String> {
+    fn authenticated_http_request(
+        &self,
+        raw_url: &str,
+        raw_options: &str,
+    ) -> Result<String, String> {
         let spec = self.auth_spec()?;
         if self.deadline <= Instant::now() {
             return Err("builtin-js provider timed out".to_string());
         }
         let Some(config_path) = &self.config_path else {
-            return Err("This Provider has no signed-in session. Sign in from its setup page.".to_string());
+            return Err(
+                "This Provider has no signed-in session. Sign in from its setup page.".to_string(),
+            );
         };
         let options: JsHttpOptions = serde_json::from_str(raw_options)
             .map_err(|error| format!("builtin-js http options must be JSON: {error}"))?;

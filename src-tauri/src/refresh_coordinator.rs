@@ -329,9 +329,7 @@ fn enabled_ids(config: &AppConfig) -> Vec<String> {
         .iter()
         .filter_map(|provider| match provider {
             ProviderConfig::Remote {
-                id,
-                enabled: true,
-                ..
+                id, enabled: true, ..
             } => Some(id.clone()),
             _ => None,
         })
@@ -559,7 +557,12 @@ impl RefreshCoordinator {
                         .map(|flight| flight.flight_id)
                         .collect();
                     for flight_id in queued {
-                        Self::terminate_flight(ctx, flight_id, TerminalOutcome::Canceled, &mut Vec::new());
+                        Self::terminate_flight(
+                            ctx,
+                            flight_id,
+                            TerminalOutcome::Canceled,
+                            &mut Vec::new(),
+                        );
                     }
                     lock_store(&ctx.store).revision()
                 };
@@ -610,10 +613,7 @@ impl RefreshCoordinator {
                 },
             );
         }
-        let ctx = state
-            .contexts
-            .get(key)
-            .expect("context was just inserted");
+        let ctx = state.contexts.get(key).expect("context was just inserted");
         ContextLocks {
             store: Arc::clone(&ctx.store),
             commit_lock: Arc::clone(&ctx.commit_lock),
@@ -864,7 +864,9 @@ impl RefreshCoordinator {
                 let active_all = || {
                     ctx.rounds
                         .iter()
-                        .find(|round| !round.is_finished() && round.round.scope == RefreshScope::All)
+                        .find(|round| {
+                            !round.is_finished() && round.round.scope == RefreshScope::All
+                        })
                         .map(|round| round.round.refresh_id)
                 };
                 if let Some(refresh_id) = if matches!(scope, RequestScope::All) {
@@ -901,10 +903,7 @@ impl RefreshCoordinator {
                             .iter()
                             .find(|candidate| provider_id(candidate) == id.as_str())
                             .expect("target is configured");
-                        let ProviderConfig::Remote {
-                            enabled: true, ..
-                        } = provider
-                        else {
+                        let ProviderConfig::Remote { enabled: true, .. } = provider else {
                             // Disabled: terminal at once, no fetch.
                             round.record(id, TerminalOutcome::Disabled);
                             continue;
@@ -972,8 +971,7 @@ impl RefreshCoordinator {
                 waiting_rounds: vec![refresh_id],
             },
         );
-        lock_store(&ctx.store)
-            .set_phase(instance_id, InstancePhase::Queued, Some(flight_id));
+        lock_store(&ctx.store).set_phase(instance_id, InstancePhase::Queued, Some(flight_id));
     }
 
     /// Dispatches what can run, acquires ownership when work waits, releases
@@ -1264,9 +1262,7 @@ impl RefreshCoordinator {
             let committed = match &commit_result {
                 CommitResult::Committed(transition) => {
                     if let Some(snapshot) = snapshot {
-                        self.deps
-                            .writer
-                            .enqueue(key, transition.revision, snapshot);
+                        self.deps.writer.enqueue(key, transition.revision, snapshot);
                     }
                     self.deps.events.record(transition);
                     true
@@ -1431,8 +1427,8 @@ impl RefreshCoordinator {
     /// work arrived meanwhile. Never called on the UI thread.
     fn release_ownership(&self, key: &str, config_path: &Path) {
         let revision = self.current_revision(key);
-        let flushed = self.flush_through(key, revision, Some(Instant::now() + FLUSH_TIMEOUT))
-            == Some(Ok(()));
+        let flushed =
+            self.flush_through(key, revision, Some(Instant::now() + FLUSH_TIMEOUT)) == Some(Ok(()));
         // Our own write moved the baseline: the next acquisition must only
         // reload when somebody else changed the file.
         let stamp = if flushed {
@@ -1480,7 +1476,9 @@ impl RefreshCoordinator {
         }
         for action in rest_after_publish {
             match action {
-                Action::CompleteSpawnFailure(flight_id, failure) => self.complete(flight_id, Err(failure)),
+                Action::CompleteSpawnFailure(flight_id, failure) => {
+                    self.complete(flight_id, Err(failure))
+                }
                 Action::Acquire(key, config_path) => {
                     let me = Weak::clone(&self.me);
                     let acquired_key = key.clone();
@@ -1518,11 +1516,7 @@ impl RefreshCoordinator {
 
     /// Queued flights of bumped instances never run: they end as superseded
     /// and their rounds are told so.
-    fn terminate_bumped(
-        ctx: &mut ContextState,
-        bumped: &[(String, u64)],
-        touched: &mut Vec<u64>,
-    ) {
+    fn terminate_bumped(ctx: &mut ContextState, bumped: &[(String, u64)], touched: &mut Vec<u64>) {
         let stale: Vec<u64> = ctx
             .flights
             .values()
@@ -1565,8 +1559,7 @@ impl RefreshCoordinator {
             .values()
             .any(|flight| flight.instance_id == instance_id);
         if !has_other {
-            lock_store(&ctx.store)
-                .set_phase(instance_id, InstancePhase::Idle, Some(flight_id));
+            lock_store(&ctx.store).set_phase(instance_id, InstancePhase::Idle, Some(flight_id));
         }
     }
 
@@ -1608,7 +1601,11 @@ impl RefreshCoordinator {
 
     /// Keeps at most `MAX_FINISHED_ROUNDS` finished rounds per context.
     fn prune_rounds(ctx: &mut ContextState) {
-        let finished = ctx.rounds.iter().filter(|round| round.is_finished()).count();
+        let finished = ctx
+            .rounds
+            .iter()
+            .filter(|round| round.is_finished())
+            .count();
         let excess = finished.saturating_sub(MAX_FINISHED_ROUNDS);
         if excess == 0 {
             return;
@@ -1625,9 +1622,9 @@ impl RefreshCoordinator {
     }
 
     fn build_view(ctx: &ContextState) -> RefreshView {
-        let rounds: Vec<RefreshRound> = ctx.rounds.iter().map(|round| round.round.clone()).collect();
-        lock_store(&ctx.store)
-            .view(&ctx.config, session_id(), &ctx.context_id, rounds)
+        let rounds: Vec<RefreshRound> =
+            ctx.rounds.iter().map(|round| round.round.clone()).collect();
+        lock_store(&ctx.store).view(&ctx.config, session_id(), &ctx.context_id, rounds)
     }
 }
 
@@ -1641,15 +1638,12 @@ mod tests {
         Hold, ImmediateOwnership, MemoryEventSink, MemoryWriter, TestClock,
     };
     use crate::refresh_types::RefreshInstance;
-    use rand::{RngExt, SeedableRng, rngs::StdRng};
+    use rand::{rngs::StdRng, RngExt, SeedableRng};
     use sha2::{Digest, Sha256};
     use std::{
         collections::{BTreeMap, BTreeSet, HashSet},
         path::PathBuf,
-        sync::{
-            atomic::Ordering,
-            mpsc, Arc, Condvar, Mutex, MutexGuard,
-        },
+        sync::{atomic::Ordering, mpsc, Arc, Condvar, Mutex, MutexGuard},
         thread,
     };
 
@@ -1661,7 +1655,9 @@ mod tests {
     const BASELINE_STAMP: (u64, u128) = (10, 1);
 
     fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-        mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        mutex
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Runs a test body on its own thread and fails it when the body does not
@@ -1800,7 +1796,10 @@ mod tests {
         }
 
         fn views(&self) -> Vec<RefreshView> {
-            lock(&self.views).iter().map(|(view, _)| view.clone()).collect()
+            lock(&self.views)
+                .iter()
+                .map(|(view, _)| view.clone())
+                .collect()
         }
 
         /// Largest revision flushed before the view with `revision` was
@@ -1846,11 +1845,18 @@ mod tests {
 
     impl RecordingWriter {
         fn flushed_revisions(&self) -> Vec<u64> {
-            lock(&self.flushed).iter().map(|(_, revision)| *revision).collect()
+            lock(&self.flushed)
+                .iter()
+                .map(|(_, revision)| *revision)
+                .collect()
         }
 
         fn max_flushed(&self) -> u64 {
-            lock(&self.flushed).iter().map(|(_, revision)| *revision).max().unwrap_or(0)
+            lock(&self.flushed)
+                .iter()
+                .map(|(_, revision)| *revision)
+                .max()
+                .unwrap_or(0)
         }
     }
 
@@ -2120,7 +2126,15 @@ mod tests {
                     visible.sort();
                     let labels: BTreeMap<&String, &String> =
                         window_label_overrides.iter().collect();
-                    serde_json::json!([id, name, enabled, visible, labels, show_in_tray, show_in_screenshot])
+                    serde_json::json!([
+                        id,
+                        name,
+                        enabled,
+                        visible,
+                        labels,
+                        show_in_tray,
+                        show_in_screenshot
+                    ])
                 }
             })
             .collect();
@@ -2138,7 +2152,9 @@ mod tests {
 
     fn failure_text(failure: &RunFailure) -> String {
         match failure {
-            RunFailure::Spawn(message) => format!("provider worker could not be spawned: {message}"),
+            RunFailure::Spawn(message) => {
+                format!("provider worker could not be spawned: {message}")
+            }
             RunFailure::Panic(message) => format!("provider worker panicked: {message}"),
             RunFailure::Internal(message) => message.clone(),
         }
@@ -2202,8 +2218,7 @@ mod tests {
         fn accept_or_fail(&mut self, config: &AppConfig, commit: FlightCommit) -> CommitResult {
             let instance_id = commit.instance_id.clone();
             let now = crate::refresh_seams::SystemClock.now_rfc3339();
-            self.last_attempt
-                .insert(instance_id.clone(), now.clone());
+            self.last_attempt.insert(instance_id.clone(), now.clone());
             self.phases.insert(
                 instance_id.clone(),
                 (InstancePhase::Idle, Some(commit.flight_id)),
@@ -2393,7 +2408,8 @@ mod tests {
             if !self.generations.contains_key(instance_id) {
                 return false;
             }
-            self.phases.insert(instance_id.to_string(), (phase, flight_id));
+            self.phases
+                .insert(instance_id.to_string(), (phase, flight_id));
             true
         }
 
@@ -2412,12 +2428,15 @@ mod tests {
                 Some(_) if self.generations.get(instance_id) != Some(&commit.generation) => {
                     CommitResult::Rejected(RejectReason::Superseded)
                 }
-                Some(_) => self.accept_or_fail(config, FlightCommit {
-                    instance_id: commit.instance_id.clone(),
-                    generation: commit.generation,
-                    flight_id: commit.flight_id,
-                    result: commit.result.clone(),
-                }),
+                Some(_) => self.accept_or_fail(
+                    config,
+                    FlightCommit {
+                        instance_id: commit.instance_id.clone(),
+                        generation: commit.generation,
+                        flight_id: commit.flight_id,
+                        result: commit.result.clone(),
+                    },
+                ),
             };
             lock(&self.log).commits.push(CommitRecord {
                 instance_id: instance_id.to_string(),
@@ -2442,7 +2461,11 @@ mod tests {
                 };
                 let instance_id = provider_id(instance).to_string();
                 // Only instances whose generation never advanced adopt disk rows.
-                if self.generations.get(&instance_id).is_none_or(|generation| *generation == 1) {
+                if self
+                    .generations
+                    .get(&instance_id)
+                    .is_none_or(|generation| *generation == 1)
+                {
                     self.rows.insert(instance_id, vec![row.clone()]);
                 }
             }
@@ -2510,11 +2533,7 @@ mod tests {
                         .unwrap_or((InstancePhase::Idle, None));
                     RefreshInstance {
                         instance_id: instance_id.to_string(),
-                        generation: self
-                            .generations
-                            .get(instance_id)
-                            .copied()
-                            .unwrap_or(1),
+                        generation: self.generations.get(instance_id).copied().unwrap_or(1),
                         phase,
                         flight_id,
                         last_attempt_at: self.last_attempt.get(instance_id).cloned(),
@@ -2631,7 +2650,9 @@ mod tests {
     }
 
     fn n_ids(count: usize, prefix: &str) -> Vec<String> {
-        (1..=count).map(|index| format!("{prefix}{index}")).collect()
+        (1..=count)
+            .map(|index| format!("{prefix}{index}"))
+            .collect()
     }
 
     fn single(id: &str) -> RequestScope {
@@ -2742,7 +2763,8 @@ mod tests {
             let writer = Arc::new(RecordingWriter::default());
             let publisher = Arc::new(RecordingPublisher::new(Arc::clone(&writer)));
             let events = Arc::new(MemoryEventSink::new());
-            let (snapshot, stamp) = disk.map_or((None, None), |(snapshot, stamp)| (Some(snapshot), stamp));
+            let (snapshot, stamp) =
+                disk.map_or((None, None), |(snapshot, stamp)| (Some(snapshot), stamp));
             let disk = Arc::new(RecordingDisk::new(snapshot, stamp));
             let clock = Arc::new(TestClock::new());
             let log = Arc::new(Mutex::new(StoreLog::default()));
@@ -2794,10 +2816,7 @@ mod tests {
         }
 
         fn new(providers: &[ProviderConfig]) -> Self {
-            let harness = Self::build(
-                Gate::Immediate(Arc::new(ImmediateOwnership::new())),
-                None,
-            );
+            let harness = Self::build(Gate::Immediate(Arc::new(ImmediateOwnership::new())), None);
             harness.save(providers.to_vec());
             harness
         }
@@ -2854,7 +2873,11 @@ mod tests {
                 .request(&self.config_path, scope, RefreshReason::Manual)
         }
 
-        fn request_with(&self, scope: RequestScope, reason: RefreshReason) -> Result<Ticket, String> {
+        fn request_with(
+            &self,
+            scope: RequestScope,
+            reason: RefreshReason,
+        ) -> Result<Ticket, String> {
             self.coordinator.request(&self.config_path, scope, reason)
         }
 
@@ -2993,7 +3016,11 @@ mod tests {
             let holds: Vec<Arc<Hold>> = ids.iter().map(|id| h.runner.hold_for(id)).collect();
 
             let ticket = h.request(RequestScope::All).expect("ticket");
-            assert_eq!(h.counted.wait_active(8, WAIT), 8, "eight runs fill the budget");
+            assert_eq!(
+                h.counted.wait_active(8, WAIT),
+                8,
+                "eight runs fill the budget"
+            );
             assert_eq!(h.runner.max_active(), 8);
             assert_eq!(
                 h.counted.wait_started(9, Duration::from_millis(300)),
@@ -3004,7 +3031,10 @@ mod tests {
             let ninth = (0..9)
                 .find(|index| holds[*index].started() == 0)
                 .expect("exactly one instance waits");
-            assert_eq!(h.flights(&h.key, &ids[ninth]), vec![(1, FlightState::Queued)]);
+            assert_eq!(
+                h.flights(&h.key, &ids[ninth]),
+                vec![(1, FlightState::Queued)]
+            );
 
             let released = (0..9)
                 .find(|index| holds[*index].started() == 1 && *index != ninth)
@@ -3066,7 +3096,11 @@ mod tests {
             assert_eq!(outcome_of(&view, "a"), None);
             assert_eq!(row_percent(&view, "c"), Some(50.0), "C shows its new value");
             assert_eq!(row_percent(&view, "d"), Some(50.0), "D shows its new value");
-            assert_eq!(row_percent(&view, "a"), Some(20.0), "A keeps the cached value");
+            assert_eq!(
+                row_percent(&view, "a"),
+                Some(20.0),
+                "A keeps the cached value"
+            );
             let round = &view.rounds[0];
             assert_eq!((round.total, round.terminal, round.accepted), (4, 2, 2));
             assert!(round.finished_at.is_none(), "the round is unfinished");
@@ -3116,7 +3150,9 @@ mod tests {
                 "refreshedAt moves exactly when the round finishes"
             );
             assert!(
-                h.writer.flushed_revisions().contains(&round_final_revision(&h, ticket)),
+                h.writer
+                    .flushed_revisions()
+                    .contains(&round_final_revision(&h, ticket)),
                 "await_ticket flushes through the round's final revision"
             );
             h.finish();
@@ -3145,7 +3181,10 @@ mod tests {
                 let joined = h
                     .request_with(RequestScope::All, RefreshReason::Manual)
                     .expect("ticket");
-                assert_eq!(joined, full, "presentation requests join the active all-round");
+                assert_eq!(
+                    joined, full,
+                    "presentation requests join the active all-round"
+                );
             }
             assert_eq!(h.flights(&h.key, "a").len(), 1);
             assert_eq!(h.flights(&h.key, "b").len(), 1);
@@ -3168,7 +3207,9 @@ mod tests {
             assert!(blocked(&waiter_a), "A is still held");
 
             hold_a.release();
-            let a = waiter_a.recv_timeout(WAIT).expect("the single waiter for A resolves");
+            let a = waiter_a
+                .recv_timeout(WAIT)
+                .expect("the single waiter for A resolves");
             assert!(a.error.is_none());
             let round = round_in(&a.view, single_a);
             assert_eq!((round.total, round.terminal, round.accepted), (1, 1, 1));
@@ -3178,7 +3219,9 @@ mod tests {
             assert!(blocked(&waiter_full), "the full waiter waits for B");
 
             hold_b.release();
-            let done = waiter_full.recv_timeout(WAIT).expect("the full waiter finishes");
+            let done = waiter_full
+                .recv_timeout(WAIT)
+                .expect("the full waiter finishes");
             assert!(done.error.is_none());
             let round = round_in(&done.view, full);
             assert_eq!((round.terminal, round.accepted), (3, 3));
@@ -3221,7 +3264,11 @@ mod tests {
             assert_eq!(round_in(&view, single).accepted, 1);
             assert_eq!(h.runner.overlapping(), 0, "x never overlapped itself");
             assert_eq!(h.runner.calls_for("x"), 1);
-            assert!(h.runner.max_active() <= 2, "only x and y exist: {}", h.runner.max_active());
+            assert!(
+                h.runner.max_active() <= 2,
+                "only x and y exist: {}",
+                h.runner.max_active()
+            );
             h.finish();
         });
     }
@@ -3234,7 +3281,10 @@ mod tests {
             let first = h.request(RequestScope::All).expect("ticket");
             assert!(hold.wait_started(WAIT));
 
-            h.save(vec![with_env_vars(provider("a", true), &[("TOKEN", "two")])]);
+            h.save(vec![with_env_vars(
+                provider("a", true),
+                &[("TOKEN", "two")],
+            )]);
             h.coordinator.config_changed(&h.config_path);
             assert_eq!(
                 generation_of(&h.view(), "a"),
@@ -3283,7 +3333,10 @@ mod tests {
             assert!(matches!(commits[1].result, CommitResult::Committed(_)));
             // Generation 2 started only after generation 1's worker finished.
             let calls = h.runner.calls();
-            let a_calls: Vec<&Call> = calls.iter().filter(|call| call.instance_id == "a").collect();
+            let a_calls: Vec<&Call> = calls
+                .iter()
+                .filter(|call| call.instance_id == "a")
+                .collect();
             let events: Vec<CallEvent> = a_calls.iter().map(|call| call.event).collect();
             assert_eq!(
                 events,
@@ -3312,7 +3365,11 @@ mod tests {
             assert!(round.finished_at.is_some());
             assert!(h.runner.calls().is_empty());
             assert!(h.commits().is_empty());
-            assert_eq!(h.gate.acquires(), 0, "nothing to run, no ownership is taken");
+            assert_eq!(
+                h.gate.acquires(),
+                0,
+                "nothing to run, no ownership is taken"
+            );
             h.finish();
 
             // (b) Deleting a held instance: its commit is rejected, no row lands.
@@ -3333,7 +3390,10 @@ mod tests {
             assert_eq!((round.terminal, round.canceled), (1, 1));
             let commits = h.commits();
             assert_eq!(commits.len(), 1);
-            assert_eq!(commits[0].result, CommitResult::Rejected(RejectReason::Deleted));
+            assert_eq!(
+                commits[0].result,
+                CommitResult::Rejected(RejectReason::Deleted)
+            );
             let view = h.view();
             assert!(
                 row_ids(&view).iter().all(|id| id != "a"),
@@ -3374,7 +3434,11 @@ mod tests {
             assert!(holds[0].wait_started(WAIT));
             let all = h.request(RequestScope::All).expect("ticket");
             assert_eq!(h.counted.wait_active(8, WAIT), 8);
-            assert_eq!(h.queued_flights(&h.key), 1, "the ninth flight waits for a permit");
+            assert_eq!(
+                h.queued_flights(&h.key),
+                1,
+                "the ninth flight waits for a permit"
+            );
             let waiter = h.await_async(&h.config_path, all);
             assert!(blocked(&waiter));
 
@@ -3388,9 +3452,15 @@ mod tests {
             );
             assert_eq!(h.runner.active(), 8);
             assert_eq!(h.runner.calls_for("i1"), 1);
-            assert_eq!(outcome_of(&h.view(), "i1"), Some(TerminalOutcome::InternalError));
+            assert_eq!(
+                outcome_of(&h.view(), "i1"),
+                Some(TerminalOutcome::InternalError)
+            );
             let view = h.await_ok(&h.config_path, single);
-            assert_eq!(outcome_of(&view, "i1"), Some(TerminalOutcome::InternalError));
+            assert_eq!(
+                outcome_of(&view, "i1"),
+                Some(TerminalOutcome::InternalError)
+            );
             assert_eq!(round_in(&view, single).terminal, 1);
 
             for hold in &holds[1..] {
@@ -3439,7 +3509,10 @@ mod tests {
             assert_eq!(row.status, "error");
             assert!(row.windows.is_empty() && row.updated_at.is_none());
             assert!(row.error.as_deref().unwrap().contains("scripted boom"));
-            assert!(wait_until(WAIT, || h.gate.releases() == 1), "the permit was released");
+            assert!(
+                wait_until(WAIT, || h.gate.releases() == 1),
+                "the permit was released"
+            );
             assert_eq!(h.running(), 0);
             h.finish();
         });
@@ -3480,10 +3553,7 @@ mod tests {
 
             // One permit frees: FIFO by queued_at gives it to Y before X's ninth.
             holds[&ids[0]].release();
-            assert!(
-                holds[&y1].wait_started(WAIT),
-                "Y runs before X's ninth"
-            );
+            assert!(holds[&y1].wait_started(WAIT), "Y runs before X's ninth");
             assert_eq!(h.runner.calls_for(&ids[8]), 0);
             assert_eq!(h.runner.calls_for(&ids[9]), 0);
             assert_eq!(h.runner.active(), 8);
@@ -3599,7 +3669,11 @@ mod tests {
             );
             assert!(round_in(&finalized.view, ticket).finished_at.is_some());
             assert_eq!(h.queued_flights(&h.key), 0, "the queued flight is canceled");
-            assert_eq!(h.gate.releases(), 0, "ownership outlives the running workers");
+            assert_eq!(
+                h.gate.releases(),
+                0,
+                "ownership outlives the running workers"
+            );
             assert_eq!(
                 h.request(RequestScope::All).unwrap_err(),
                 "refresh canceled: application is shutting down"
@@ -3609,8 +3683,14 @@ mod tests {
                 hold.release();
             }
             assert!(wait_until(WAIT, || h.running() == 0 && h.all_flights_empty()));
-            assert!(h.commits().is_empty(), "workers finishing after shutdown do not commit");
-            assert!(wait_until(WAIT, || h.gate.releases() == 1), "the lock is released");
+            assert!(
+                h.commits().is_empty(),
+                "workers finishing after shutdown do not commit"
+            );
+            assert!(
+                wait_until(WAIT, || h.gate.releases() == 1),
+                "the lock is released"
+            );
             assert_eq!(h.gate.acquires(), 1);
             h.finish();
         });
@@ -3633,12 +3713,13 @@ mod tests {
             h.coordinator.credentials_changed(&h.config_path, "a");
             let view = h.view();
             assert_eq!(generation_of(&view, "a"), 2);
-            assert_eq!(generation_of(&view, "b"), 1, "other instances keep their generation");
-            assert!(view.revision > revision_before);
             assert_eq!(
-                outcome_of(&view, "a"),
-                Some(TerminalOutcome::Superseded)
+                generation_of(&view, "b"),
+                1,
+                "other instances keep their generation"
             );
+            assert!(view.revision > revision_before);
+            assert_eq!(outcome_of(&view, "a"), Some(TerminalOutcome::Superseded));
 
             hold.release();
             let view = h.await_ok(&h.config_path, first);
@@ -3690,7 +3771,10 @@ mod tests {
                 before.config_presentation_revision + 1
             );
             assert!(after.revision > before.revision);
-            assert_eq!(after.snapshot.as_ref().unwrap().providers[0].name, "Renamed A");
+            assert_eq!(
+                after.snapshot.as_ref().unwrap().providers[0].name,
+                "Renamed A"
+            );
             assert_eq!(
                 h.runner.calls_for("a"),
                 1,
@@ -3711,7 +3795,10 @@ mod tests {
             let h = Harness::new(&providers(&["a", "b"]));
             let ticket = h.request(RequestScope::All).expect("ticket");
             let view = h.await_ok(&h.config_path, ticket);
-            assert_eq!(committed_instances(&h), BTreeSet::from(["a".to_string(), "b".to_string()]));
+            assert_eq!(
+                committed_instances(&h),
+                BTreeSet::from(["a".to_string(), "b".to_string()])
+            );
             // Ordinary commits are published without waiting for a flush.
             let published_before_flush = h
                 .publisher
@@ -3725,7 +3812,10 @@ mod tests {
                     )
                 })
                 .collect::<Vec<_>>();
-            assert!(!published_before_flush.is_empty(), "commit views were published");
+            assert!(
+                !published_before_flush.is_empty(),
+                "commit views were published"
+            );
             assert!(
                 published_before_flush
                     .iter()
@@ -3792,11 +3882,17 @@ mod tests {
             let path = path_y.clone();
             save_config_to_path(
                 &path,
-                &test_config(vec![with_env_vars(provider("y", true), &[("TOKEN", "new")])]),
+                &test_config(vec![with_env_vars(
+                    provider("y", true),
+                    &[("TOKEN", "new")],
+                )]),
             )
             .expect("save config");
             let view_y = h.coordinator.read_view(&path_y).expect("view");
-            assert!(h.flights(&key_y, "y").is_empty(), "the stale queued flight never runs");
+            assert!(
+                h.flights(&key_y, "y").is_empty(),
+                "the stale queued flight never runs"
+            );
             assert_eq!(h.runner.calls_for("y"), 0);
             let round = view_y
                 .rounds
@@ -3842,7 +3938,13 @@ mod tests {
             assert_eq!(refreshed_at(&view), "2026-01-01T00:00:00Z");
             assert_eq!(row_percent(&view, "c"), Some(50.0));
             assert_eq!(row_percent(&view, "a"), Some(20.0));
-            assert_eq!(view.instances.iter().map(|instance| instance.instance_id.clone()).collect::<Vec<_>>(), ids);
+            assert_eq!(
+                view.instances
+                    .iter()
+                    .map(|instance| instance.instance_id.clone())
+                    .collect::<Vec<_>>(),
+                ids
+            );
 
             hold_a.release();
             hold_b.release();
@@ -3851,10 +3953,17 @@ mod tests {
             assert_eq!((round.terminal, round.accepted), (4, 4));
             assert_eq!(refreshed_at(&view), "2026-06-01T12:00:00Z");
             for id in ids {
-                let instance = view.instances.iter().find(|instance| instance.instance_id == id).unwrap();
+                let instance = view
+                    .instances
+                    .iter()
+                    .find(|instance| instance.instance_id == id)
+                    .unwrap();
                 assert_eq!(instance.phase, InstancePhase::Idle, "{id}");
                 assert_eq!(instance.outcome, Some(TerminalOutcome::Accepted), "{id}");
-                assert!(instance.flight_id.is_some() && instance.last_success_at.is_some(), "{id}");
+                assert!(
+                    instance.flight_id.is_some() && instance.last_success_at.is_some(),
+                    "{id}"
+                );
                 assert_eq!(instance.row_ids, vec![id.to_string()], "{id}");
             }
 
@@ -3874,18 +3983,36 @@ mod tests {
                 .expect("the rowless view was published");
             assert_eq!(generation_of(rowless, "a"), 2);
             assert_eq!(outcome_of(rowless, "a"), Some(TerminalOutcome::Superseded));
-            assert_eq!(row_ids(rowless), vec!["b".to_string(), "c".to_string(), "d".to_string()]);
-            let flushed = h.publisher.flushed_before_publish(rowless.revision).unwrap();
-            assert!(flushed >= rowless.revision, "urgent flush {flushed} before revision {}", rowless.revision);
+            assert_eq!(
+                row_ids(rowless),
+                vec!["b".to_string(), "c".to_string(), "d".to_string()]
+            );
+            let flushed = h
+                .publisher
+                .flushed_before_publish(rowless.revision)
+                .unwrap();
+            assert!(
+                flushed >= rowless.revision,
+                "urgent flush {flushed} before revision {}",
+                rowless.revision
+            );
             assert!(h.writer.flushed_revisions().len() > flushes_before);
 
             // A worker failure is committed as internal-error by the real store.
-            h.runner.fail_with("c", RunFailure::Panic("boom".to_string()));
+            h.runner
+                .fail_with("c", RunFailure::Panic("boom".to_string()));
             let ticket = h.request(single("c")).expect("ticket");
             let view = h.await_ok(&h.config_path, ticket);
-            let c = view.instances.iter().find(|instance| instance.instance_id == "c").unwrap();
+            let c = view
+                .instances
+                .iter()
+                .find(|instance| instance.instance_id == "c")
+                .unwrap();
             assert_eq!(c.outcome, Some(TerminalOutcome::InternalError));
-            assert!(c.stale && c.row_ids == vec!["c".to_string()], "history kept as stale");
+            assert!(
+                c.stale && c.row_ids == vec!["c".to_string()],
+                "history kept as stale"
+            );
             assert_eq!(c.phase, InstancePhase::Idle);
             h.finish();
         });
@@ -3908,7 +4035,10 @@ mod tests {
             assert_eq!(refreshed_at(&view), "2026-01-01T00:00:00Z");
             assert_eq!(row_ids(&view), vec!["a".to_string(), "b".to_string()]);
             assert_eq!(row_percent(&view, "a"), Some(20.0));
-            assert_eq!(snapshot.providers[0].name, "a", "projected with the current config");
+            assert_eq!(
+                snapshot.providers[0].name, "a",
+                "projected with the current config"
+            );
             assert!(h.runner.calls().is_empty(), "no fetch for a read");
             assert_eq!(h.gate.acquires(), 0, "no ownership for a read");
             assert_eq!(h.legacy_loads(), 1);
@@ -3935,11 +4065,16 @@ mod tests {
             );
             let first = h.request(RequestScope::All).expect("ticket");
             h.await_ok(&h.config_path, first);
-            assert_eq!(h.legacy_loads(), 1, "an unchanged disk baseline is not reloaded");
+            assert_eq!(
+                h.legacy_loads(),
+                1,
+                "an unchanged disk baseline is not reloaded"
+            );
             assert!(wait_until(WAIT, || h.gate.releases() == 1));
 
             // Another process rewrote the cache while the lock was free.
-            h.disk.set(baseline(&ids, 77.0, "2026-01-02T00:00:00Z"), Some((11, 2)));
+            h.disk
+                .set(baseline(&ids, 77.0, "2026-01-02T00:00:00Z"), Some((11, 2)));
             let hold = h.runner.hold_for("a");
             let second = h.request(RequestScope::All).expect("ticket");
             let view = h
@@ -3979,8 +4114,14 @@ mod tests {
                 legacy,
                 "the invalid-id error text is unchanged"
             );
-            assert_eq!(h.request(single("nope")).unwrap_err(), "Provider nope was not found");
-            assert!(h.runner.calls().is_empty(), "the failed request schedules nothing");
+            assert_eq!(
+                h.request(single("nope")).unwrap_err(),
+                "Provider nope was not found"
+            );
+            assert!(
+                h.runner.calls().is_empty(),
+                "the failed request schedules nothing"
+            );
             assert!(h.publisher.views().is_empty(), "and publishes nothing");
             assert_eq!(h.gate.acquires(), 0);
 
@@ -4004,9 +4145,11 @@ mod tests {
             let ticket = h.request(RequestScope::All).expect("ticket");
             assert!(hold.wait_started(WAIT));
 
-            let timed_out = h
-                .coordinator
-                .await_ticket(&h.config_path, ticket, Some(Duration::from_millis(200)));
+            let timed_out = h.coordinator.await_ticket(
+                &h.config_path,
+                ticket,
+                Some(Duration::from_millis(200)),
+            );
             assert_eq!(timed_out.error.as_deref(), Some("refresh timed out"));
             assert!(round_in(&timed_out.view, ticket).finished_at.is_none());
             assert_eq!(
@@ -4018,7 +4161,11 @@ mod tests {
                 timed_out.snapshot.map(|snapshot| snapshot.refreshed_at),
                 Some("2026-01-01T00:00:00Z".to_string())
             );
-            assert_eq!(h.gate.releases(), 0, "the round is still active: ownership is kept");
+            assert_eq!(
+                h.gate.releases(),
+                0,
+                "the round is still active: ownership is kept"
+            );
 
             hold.release();
             let done = h.await_ticket(&h.config_path, ticket);
@@ -4053,7 +4200,10 @@ mod tests {
             let oldest = h.await_ticket(&h.config_path, tickets[0]);
             assert!(oldest.error.is_none());
             assert!(
-                !h.view().rounds.iter().any(|round| round.refresh_id == tickets[0].refresh_id),
+                !h.view()
+                    .rounds
+                    .iter()
+                    .any(|round| round.refresh_id == tickets[0].refresh_id),
                 "the oldest finished round is gone"
             );
             let newest = h.view().rounds.last().cloned().expect("newest round kept");
@@ -4071,27 +4221,47 @@ mod tests {
             assert!(hold_b.wait_started(WAIT));
             // A ran and committed while B is held.
             h.publisher
-                .wait_for_view(WAIT, |view| outcome_of(view, "a") == Some(TerminalOutcome::Accepted))
+                .wait_for_view(WAIT, |view| {
+                    outcome_of(view, "a") == Some(TerminalOutcome::Accepted)
+                })
                 .expect("A committed while B is held");
             // The coordinator pushes queued and running with the flight id;
             // the store's own commit sets idle (fixture 02-c-first).
-            assert_eq!(h.phases_for("a"), vec![
-                (InstancePhase::Queued, Some(1)),
-                (InstancePhase::Running, Some(1)),
-            ]);
-            assert_eq!(h.phases_for("b"), vec![
-                (InstancePhase::Queued, Some(2)),
-                (InstancePhase::Running, Some(2)),
-            ]);
+            assert_eq!(
+                h.phases_for("a"),
+                vec![
+                    (InstancePhase::Queued, Some(1)),
+                    (InstancePhase::Running, Some(1)),
+                ]
+            );
+            assert_eq!(
+                h.phases_for("b"),
+                vec![
+                    (InstancePhase::Queued, Some(2)),
+                    (InstancePhase::Running, Some(2)),
+                ]
+            );
             let view = h.view();
-            let a = view.instances.iter().find(|instance| instance.instance_id == "a").unwrap();
+            let a = view
+                .instances
+                .iter()
+                .find(|instance| instance.instance_id == "a")
+                .unwrap();
             assert_eq!((a.phase, a.flight_id), (InstancePhase::Idle, Some(1)));
-            let b = view.instances.iter().find(|instance| instance.instance_id == "b").unwrap();
+            let b = view
+                .instances
+                .iter()
+                .find(|instance| instance.instance_id == "b")
+                .unwrap();
             assert_eq!((b.phase, b.flight_id), (InstancePhase::Running, Some(2)));
             assert_eq!(h.round_reason(ticket), RefreshReason::Manual);
             hold_b.release();
             h.await_ok(&h.config_path, ticket);
-            assert_eq!(h.phases_for("b").len(), 2, "a committed flight needs no idle push");
+            assert_eq!(
+                h.phases_for("b").len(),
+                2,
+                "a committed flight needs no idle push"
+            );
             assert_eq!(phase_of(&h.view(), "b"), InstancePhase::Idle);
             h.finish();
         });
@@ -4109,14 +4279,24 @@ mod tests {
             h.coordinator.config_changed(&h.config_path);
             hold.release();
             h.await_ok(&h.config_path, ticket);
-            assert_eq!(commits_last(&h), CommitResult::Rejected(RejectReason::Disabled));
-            assert_eq!(h.phases_for("a").last(), Some(&(InstancePhase::Idle, Some(1))));
+            assert_eq!(
+                commits_last(&h),
+                CommitResult::Rejected(RejectReason::Disabled)
+            );
+            assert_eq!(
+                h.phases_for("a").last(),
+                Some(&(InstancePhase::Idle, Some(1)))
+            );
             h.finish();
         });
     }
 
     fn commits_last(h: &Harness) -> CommitResult {
-        h.commits().last().expect("a commit was attempted").result.clone()
+        h.commits()
+            .last()
+            .expect("a commit was attempted")
+            .result
+            .clone()
     }
 
     // ------------------------------------------------------------------
@@ -4140,7 +4320,10 @@ mod tests {
             let delays = Arc::new(Mutex::new(StdRng::seed_from_u64(0xD3_1A7)));
             h.runner.set_script(move |task| {
                 // Simulated network latency only; never used for ordering.
-                let millis = delays.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).random_range(0..6u64);
+                let millis = delays
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .random_range(0..6u64);
                 thread::sleep(Duration::from_millis(millis));
                 vec![ok_row(&task.instance_id)]
             });
@@ -4156,10 +4339,20 @@ mod tests {
                     h.coordinator.config_changed(&h.config_path);
                 }
                 let ticket = h.request(RequestScope::All).expect("ticket");
-                let finalized = h.coordinator.await_ticket(&h.config_path, ticket, Some(WAIT));
-                assert!(finalized.error.is_none(), "round {round}: {:?}", finalized.error);
+                let finalized = h
+                    .coordinator
+                    .await_ticket(&h.config_path, ticket, Some(WAIT));
+                assert!(
+                    finalized.error.is_none(),
+                    "round {round}: {:?}",
+                    finalized.error
+                );
                 let round_state = round_in(&finalized.view, ticket);
-                assert_eq!((round_state.total, round_state.terminal), (24, 24), "round {round}");
+                assert_eq!(
+                    (round_state.total, round_state.terminal),
+                    (24, 24),
+                    "round {round}"
+                );
                 assert!(round_state.finished_at.is_some());
                 assert!(h.runner.max_active() <= 8, "round {round}");
             }
@@ -4177,14 +4370,21 @@ mod tests {
             let commits = h.commits();
             assert_eq!(commits.len(), 24 * 50, "one commit per instance per round");
             assert!(
-                commits.iter().all(|record| matches!(record.result, CommitResult::Committed(_))),
+                commits
+                    .iter()
+                    .all(|record| matches!(record.result, CommitResult::Committed(_))),
                 "every ticket ends terminal through a commit"
             );
             let final_view = h.view();
             assert_eq!(final_view.rounds.len(), h.round_count());
             for instance in &final_view.instances {
                 assert!(instance.outcome.is_some(), "{}", instance.instance_id);
-                assert_eq!(instance.phase, InstancePhase::Idle, "{}", instance.instance_id);
+                assert_eq!(
+                    instance.phase,
+                    InstancePhase::Idle,
+                    "{}",
+                    instance.instance_id
+                );
             }
             h.finish();
         });

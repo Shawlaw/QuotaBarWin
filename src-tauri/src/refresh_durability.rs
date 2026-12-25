@@ -511,7 +511,7 @@ impl FileSnapshotWriter {
 
     /// Redacted reason of the last failed write of the context (`None` after
     /// the latest success).
-	#[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
+    #[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
     pub(crate) fn last_error(&self, context_key: &str) -> Option<String> {
         lock(&self.inner.state)
             .contexts
@@ -520,7 +520,7 @@ impl FileSnapshotWriter {
     }
 
     /// Whether a writer thread is currently alive for the context.
-	#[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
+    #[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
     pub(crate) fn writer_alive(&self, context_key: &str) -> bool {
         lock(&self.inner.state)
             .contexts
@@ -529,7 +529,7 @@ impl FileSnapshotWriter {
     }
 
     /// Revisions not yet persisted, oldest first (diagnostics).
-	#[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
+    #[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
     pub(crate) fn pending_revisions(&self, context_key: &str) -> Vec<u64> {
         lock(&self.inner.state)
             .contexts
@@ -769,13 +769,13 @@ impl FileOwnershipGate {
     }
 
     /// Whether this gate currently holds the lease of `context_key`.
-	#[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
+    #[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
     pub(crate) fn is_held(&self, context_key: &str) -> bool {
         lock(&self.state).held.contains_key(context_key)
     }
 
     /// Whether an acquisition of `context_key` is blocked on the file lock.
-	#[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
+    #[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
     pub(crate) fn is_acquiring(&self, context_key: &str) -> bool {
         lock(&self.state).pending.contains(context_key)
     }
@@ -1218,7 +1218,7 @@ impl TransitionEventRecorder {
     }
 
     /// Highest revision recorded so far for the context.
-	#[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
+    #[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
     pub(crate) fn last_recorded_revision(&self, context_key: &str) -> Option<u64> {
         lock(&self.inner.state)
             .last_recorded
@@ -1227,7 +1227,7 @@ impl TransitionEventRecorder {
     }
 
     /// Highest revision fully handled (history persisted, dispatch spawned).
-	#[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
+    #[cfg_attr(not(test), allow(dead_code))] // diagnostics / tests
     pub(crate) fn processed_revision(&self, context_key: &str) -> Option<u64> {
         lock(&self.inner.state).processed.get(context_key).copied()
     }

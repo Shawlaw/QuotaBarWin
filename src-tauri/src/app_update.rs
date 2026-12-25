@@ -39,8 +39,7 @@ const APP_UPDATE_HELPER_CLEANUP_RETRY_DELAY: Duration = Duration::from_millis(25
 const APP_UPDATE_HELPER_CLEANUP_MAX_RETRIES: usize = 40;
 const RELEASE_NOTES_TIMEOUT: Duration = Duration::from_secs(10);
 const RELEASE_NOTES_SIZE_LIMIT: usize = 256 * 1024;
-const RAW_RELEASE_NOTES_URL_PREFIX: &str =
-    "https://raw.githubusercontent.com/Shawlaw/QuotaBarWin/";
+const RAW_RELEASE_NOTES_URL_PREFIX: &str = "https://raw.githubusercontent.com/Shawlaw/QuotaBarWin/";
 const RAW_RELEASE_NOTES_PATH_PREFIX: &str = "updates/notes/";
 const MAIN_WINDOW_LABEL: &str = "main";
 #[cfg(any(debug_assertions, feature = "update-preview"))]
@@ -1875,8 +1874,7 @@ mod tests {
             "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
             1,
         );
-        let error =
-            fetch_release_notes_markdown(None, &url).expect_err("missing release notes");
+        let error = fetch_release_notes_markdown(None, &url).expect_err("missing release notes");
         assert!(error.contains("404"), "{error}");
         server.join().expect("server thread");
     }
@@ -1896,12 +1894,8 @@ mod tests {
 
         // The default note URL never exists in this test, so the English file
         // must be tried first and its result must win.
-        let markdown = fetch_notes_with_language_preference(
-            None,
-            &english_url,
-            "en",
-        )
-        .expect("english release notes");
+        let markdown = fetch_notes_with_language_preference(None, &english_url, "en")
+            .expect("english release notes");
         assert!(markdown.contains("English notes"));
         english_server.join().expect("server thread");
 

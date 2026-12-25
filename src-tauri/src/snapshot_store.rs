@@ -31,12 +31,12 @@ use crate::config::{AppConfig, ProviderConfig};
 use crate::proxy::ProxyConfig;
 use crate::quota::{AppSnapshot, ProviderSnapshot};
 use crate::refresh_seams::{
-    CommitResult, ConfigSync, FlightCommit, RejectReason, RefreshClock, RefreshStore, RunFailure,
+    CommitResult, ConfigSync, FlightCommit, RefreshClock, RefreshStore, RejectReason, RunFailure,
     Transition,
 };
 use crate::refresh_types::{
-    context_key, InstancePhase, RefreshInstance, RefreshView, RefreshRound,
-    REFRESH_VIEW_SCHEMA_VERSION, TerminalOutcome,
+    context_key, InstancePhase, RefreshInstance, RefreshRound, RefreshView, TerminalOutcome,
+    REFRESH_VIEW_SCHEMA_VERSION,
 };
 
 /// `(len, mtime)` of a referenced credential file: metadata only, never
@@ -258,7 +258,10 @@ impl fmt::Debug for SnapshotStore {
         // No config path, no signatures.
         f.debug_struct("SnapshotStore")
             .field("revision", &self.revision)
-            .field("config_presentation_revision", &self.config_presentation_revision)
+            .field(
+                "config_presentation_revision",
+                &self.config_presentation_revision,
+            )
             .field("has_data", &self.has_data)
             .field("refreshed_at", &self.refreshed_at)
             .field("rows", &self.rows)
@@ -413,7 +416,11 @@ fn file_stamp(path: &Path) -> Option<FileStamp> {
 }
 
 /// Computes the generation signature of `provider` under `config`.
-fn compute_signature(config_dir: &Path, config: &AppConfig, provider: &ProviderConfig) -> Signature {
+fn compute_signature(
+    config_dir: &Path,
+    config: &AppConfig,
+    provider: &ProviderConfig,
+) -> Signature {
     let ProviderConfig::Remote {
         version,
         manifest_url,
@@ -434,7 +441,9 @@ fn compute_signature(config_dir: &Path, config: &AppConfig, provider: &ProviderC
             credentials.insert(value.as_str(), file_stamp(&path));
         }
     }
-    let provider_dir = provider_dir.as_ref().map(|dir| dir.to_string_lossy().into_owned());
+    let provider_dir = provider_dir
+        .as_ref()
+        .map(|dir| dir.to_string_lossy().into_owned());
 
     let identity = sha256_hex(&IdentityInputs {
         version: version.as_deref(),
@@ -455,7 +464,10 @@ fn compute_signature(config_dir: &Path, config: &AppConfig, provider: &ProviderC
         timeout_seconds: *timeout_seconds,
         network_proxy: config.network_proxy.as_ref(),
     });
-    Signature { identity, transport }
+    Signature {
+        identity,
+        transport,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -558,9 +570,7 @@ fn normalize_group(
     let mut has_main_row = false;
     for row in group {
         if other_instances.contains(row.id.as_str())
-            || owners
-                .get(&row.id)
-                .is_some_and(|owner| owner != id)
+            || owners.get(&row.id).is_some_and(|owner| owner != id)
             || !seen.insert(row.id.as_str())
         {
             continue;
@@ -682,8 +692,14 @@ impl RefreshStore for SnapshotStore {
                 // Re-added / re-enabled tombstone: never reuse the old
                 // generation, same policy as an identity-set change.
                 Some(state) if !state.enabled => {
-                    let (generation, dropped) =
-                        bump(state, BumpPolicy::DropRows, signature, provider, rows, owners);
+                    let (generation, dropped) = bump(
+                        state,
+                        BumpPolicy::DropRows,
+                        signature,
+                        provider,
+                        rows,
+                        owners,
+                    );
                     sync.bumped.push((id.to_string(), generation));
                     sync.urgent |= dropped;
                     sync.changed = true;
@@ -758,13 +774,22 @@ impl RefreshStore for SnapshotStore {
             return false;
         };
         // Identity-set policy: always drops the instance's accepted rows.
-        bump(state, BumpPolicy::DropRows, signature, provider, rows, owners);
+        bump(
+            state,
+            BumpPolicy::DropRows,
+            signature,
+            provider,
+            rows,
+            owners,
+        );
         self.revision += 1;
         true
     }
 
     fn generation_of(&self, instance_id: &str) -> Option<u64> {
-        self.instances.get(instance_id).map(|state| state.generation)
+        self.instances
+            .get(instance_id)
+            .map(|state| state.generation)
     }
 
     fn previous_group(&self, instance_id: &str) -> Vec<ProviderSnapshot> {
@@ -868,7 +893,10 @@ impl RefreshStore for SnapshotStore {
                 state.last_attempt_at = Some(now.clone());
                 // Rows carry their own redacted error; the instance-level
                 // reason only surfaces when no row does.
-                state.last_error = match (run_failed || stale, group.iter().any(|row| row.error.is_some())) {
+                state.last_error = match (
+                    run_failed || stale,
+                    group.iter().any(|row| row.error.is_some()),
+                ) {
                     (true, false) => Some(
                         failure_reason.unwrap_or_else(|| "Provider refresh failed".to_string()),
                     ),
@@ -942,10 +970,7 @@ impl RefreshStore for SnapshotStore {
             // Exact-id attribution (the legacy read rule): the first row
             // with the instance's id, like `filter_snapshot_for_config`.
             let legacy_row = snapshot.providers.iter().find(|row| row.id == id);
-            let row_ids: Vec<String> = legacy_row
-                .iter()
-                .map(|row| row.id.clone())
-                .collect();
+            let row_ids: Vec<String> = legacy_row.iter().map(|row| row.id.clone()).collect();
             let stale = legacy_row.is_some_and(|row| row.status == "stale");
             let last_success_at = legacy_row
                 .filter(|row| row.status != "error")
@@ -1032,10 +1057,7 @@ impl RefreshStore for SnapshotStore {
                 if row.id == *id {
                     row.name = name.clone();
                 }
-                crate::remote_provider_runner::apply_visible_windows(
-                    &mut row,
-                    visible_window_ids,
-                );
+                crate::remote_provider_runner::apply_visible_windows(&mut row, visible_window_ids);
                 for window in &mut row.windows {
                     if let Some(label) = window_label_overrides.get(&window.id) {
                         window.label = label.clone();
@@ -1152,7 +1174,10 @@ mod tests {
         }
 
         fn store(&self) -> SnapshotStore {
-            SnapshotStore::new(Arc::clone(&self.clock) as Arc<dyn RefreshClock>, self.config_path())
+            SnapshotStore::new(
+                Arc::clone(&self.clock) as Arc<dyn RefreshClock>,
+                self.config_path(),
+            )
         }
 
         fn config_path(&self) -> PathBuf {
@@ -1179,9 +1204,7 @@ mod tests {
 
     fn named(provider: ProviderConfig, name: &str) -> ProviderConfig {
         let mut provider = provider;
-        let ProviderConfig::Remote {
-            name: target, ..
-        } = &mut provider;
+        let ProviderConfig::Remote { name: target, .. } = &mut provider;
         *target = name.to_string();
         provider
     }
@@ -1425,18 +1448,15 @@ mod tests {
                     })
                     .collect(),
             ),
-            Value::Array(items) => Value::Array(items.into_iter().map(without_diagnostics).collect()),
+            Value::Array(items) => {
+                Value::Array(items.into_iter().map(without_diagnostics).collect())
+            }
             other => other,
         }
     }
 
     fn key_set(value: &Value) -> BTreeSet<String> {
-        value
-            .as_object()
-            .expect("object")
-            .keys()
-            .cloned()
-            .collect()
+        value.as_object().expect("object").keys().cloned().collect()
     }
 
     fn fixture_rounds(fixture: &Value) -> Vec<RefreshRound> {
@@ -1450,9 +1470,17 @@ mod tests {
     fn assert_invariants(store: &SnapshotStore) {
         let row_ids: HashSet<&str> = store.rows.iter().map(|row| row.id.as_str()).collect();
         assert_eq!(row_ids.len(), store.rows.len(), "row ids are unique");
-        assert_eq!(row_ids.len(), store.owners.len(), "every row has exactly one owner");
+        assert_eq!(
+            row_ids.len(),
+            store.owners.len(),
+            "every row has exactly one owner"
+        );
         for row in &store.rows {
-            assert!(store.owners.contains_key(&row.id), "row {} is owned", row.id);
+            assert!(
+                store.owners.contains_key(&row.id),
+                "row {} is owned",
+                row.id
+            );
         }
         for (row_id, owner) in &store.owners {
             let state = store
@@ -1488,7 +1516,11 @@ mod tests {
                 true
             }
             CommitResult::Rejected(reason) => {
-                assert_eq!(store.revision(), before, "rejection {reason:?} changes nothing");
+                assert_eq!(
+                    store.revision(),
+                    before,
+                    "rejection {reason:?} changes nothing"
+                );
                 false
             }
         }
@@ -1534,7 +1566,14 @@ mod tests {
         let h = Harness::new(vec![remote("a", "A"), remote("b", "B")]);
         let mut store = h.store();
         let sync = store.sync_config(&h.config);
-        assert_eq!(sync, ConfigSync { bumped: Vec::new(), changed: true, urgent: false });
+        assert_eq!(
+            sync,
+            ConfigSync {
+                bumped: Vec::new(),
+                changed: true,
+                urgent: false
+            }
+        );
         assert_eq!(store.revision(), 1);
         assert_eq!(store.generation_of("a"), Some(1));
         assert_eq!(store.generation_of("b"), Some(1));
@@ -1546,7 +1585,9 @@ mod tests {
         assert_eq!(again, empty_sync());
         assert_eq!(store.revision(), 1, "nothing changed, nothing published");
         assert_eq!(
-            store.view(&h.config, "s", "c", Vec::new()).config_presentation_revision,
+            store
+                .view(&h.config, "s", "c", Vec::new())
+                .config_presentation_revision,
             1
         );
     }
@@ -1560,15 +1601,24 @@ mod tests {
 
         assert!(store.set_phase("a", InstancePhase::Queued, None));
         assert_eq!(store.revision(), 2);
-        assert!(store.set_phase("a", InstancePhase::Queued, None), "known instance");
+        assert!(
+            store.set_phase("a", InstancePhase::Queued, None),
+            "known instance"
+        );
         assert_eq!(store.revision(), 2, "same phase and flight: no revision");
 
         assert!(store.set_phase("a", InstancePhase::Running, Some(7)));
         assert_eq!(store.revision(), 3);
-        assert!(store.set_phase("a", InstancePhase::Running, Some(8)), "flight change alone counts");
+        assert!(
+            store.set_phase("a", InstancePhase::Running, Some(8)),
+            "flight change alone counts"
+        );
         assert_eq!(store.revision(), 4);
         assert_eq!(instance(&store, &h.config, "a").flight_id, Some(8));
-        assert_eq!(instance(&store, &h.config, "a").phase, InstancePhase::Running);
+        assert_eq!(
+            instance(&store, &h.config, "a").phase,
+            InstancePhase::Running
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -1599,7 +1649,11 @@ mod tests {
         assert!(first.before.is_empty());
         assert_eq!(
             row_values(&first.after),
-            vals(&[("multi-a", Some(10.0)), ("multi-a-child-1", Some(11.0)), ("multi-a-child-2", Some(12.0))])
+            vals(&[
+                ("multi-a", Some(10.0)),
+                ("multi-a-child-1", Some(11.0)),
+                ("multi-a-child-2", Some(12.0))
+            ])
         );
         assert_eq!(first.outcome, TerminalOutcome::Accepted);
         assert_eq!(first.revision, 2);
@@ -1620,7 +1674,10 @@ mod tests {
                 "multi-a",
                 1,
                 3,
-                vec![ok_at("multi-a", 15.0, T2), ok_at("multi-a-child-2", 16.0, T2)],
+                vec![
+                    ok_at("multi-a", 15.0, T2),
+                    ok_at("multi-a-child-2", 16.0, T2),
+                ],
             ),
         ));
         assert_eq!(second.before, first.after);
@@ -1631,7 +1688,11 @@ mod tests {
         assert_eq!(store.previous_group("multi-a"), second.after);
         assert_eq!(
             projected_values(&store, &h.config),
-            vals(&[("multi-a", Some(15.0)), ("multi-a-child-2", Some(16.0)), ("b", Some(20.0))])
+            vals(&[
+                ("multi-a", Some(15.0)),
+                ("multi-a-child-2", Some(16.0)),
+                ("b", Some(20.0))
+            ])
         );
         let state = instance(&store, &h.config, "multi-a");
         assert_eq!(state.row_ids, vec!["multi-a", "multi-a-child-2"]);
@@ -1685,15 +1746,28 @@ mod tests {
         // A row owned by another instance (a child row) is not stolen either.
         committed(store.commit(
             &h.config,
-            &flight("b", 1, 3, vec![ok_at("b", 20.0, T1), ok_at("shared-child", 21.0, T1)]),
+            &flight(
+                "b",
+                1,
+                3,
+                vec![ok_at("b", 20.0, T1), ok_at("shared-child", 21.0, T1)],
+            ),
         ));
         let transition = committed(store.commit(
             &h.config,
-            &flight("a", 1, 4, vec![ok_at("a", 11.0, T2), ok_at("shared-child", 99.0, T2)]),
+            &flight(
+                "a",
+                1,
+                4,
+                vec![ok_at("a", 11.0, T2), ok_at("shared-child", 99.0, T2)],
+            ),
         ));
         assert_eq!(row_values(&transition.after), vals(&[("a", Some(11.0))]));
         assert_eq!(store.owners["shared-child"], "b");
-        assert_eq!(store.previous_group("b")[1].windows[0].used_percent, Some(21.0));
+        assert_eq!(
+            store.previous_group("b")[1].windows[0].used_percent,
+            Some(21.0)
+        );
 
         // Duplicate ids inside one group keep the first row.
         let transition = committed(store.commit(
@@ -1709,12 +1783,16 @@ mod tests {
         let mut store = h.store();
         store.sync_config(&h.config);
         h.at(T1);
-        let accepted = committed(store.commit(&h.config, &flight("a", 1, 1, vec![ok_at("a", 10.0, T1)])));
+        let accepted =
+            committed(store.commit(&h.config, &flight("a", 1, 1, vec![ok_at("a", 10.0, T1)])));
         assert!(store.set_phase("a", InstancePhase::Running, Some(7)));
         let before_revision = store.revision();
 
         h.at(T2);
-        for (attempt, group) in [vec![ok_at("a-child", 5.0, T2)], Vec::new()].into_iter().enumerate() {
+        for (attempt, group) in [vec![ok_at("a-child", 5.0, T2)], Vec::new()]
+            .into_iter()
+            .enumerate()
+        {
             let transition = committed(store.commit(&h.config, &flight("a", 1, 7, group)));
             assert_eq!(transition.outcome, TerminalOutcome::InternalError);
             assert_eq!(transition.before, accepted.after);
@@ -1731,8 +1809,15 @@ mod tests {
         assert_eq!(state.phase, InstancePhase::Idle);
         assert_eq!(state.flight_id, Some(7));
         assert_eq!(state.last_attempt_at.as_deref(), Some(T2));
-        assert_eq!(state.last_success_at.as_deref(), Some(T1), "history is kept");
-        assert_eq!(projected_values(&store, &h.config), vals(&[("a", Some(10.0))]));
+        assert_eq!(
+            state.last_success_at.as_deref(),
+            Some(T1),
+            "history is kept"
+        );
+        assert_eq!(
+            projected_values(&store, &h.config),
+            vals(&[("a", Some(10.0))])
+        );
     }
 
     #[test]
@@ -1765,7 +1850,10 @@ mod tests {
         let transition = committed(store.commit(&h.config, &crash("b", 1, 3)));
         assert!(transition.before.is_empty() && transition.after.is_empty());
         assert!(!instance(&store, &h.config, "b").stale);
-        assert_eq!(instance(&store, &h.config, "b").row_ids, Vec::<String>::new());
+        assert_eq!(
+            instance(&store, &h.config, "b").row_ids,
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -1781,8 +1869,14 @@ mod tests {
 
         h.at(T2);
         let a = committed(store.commit(&h.config, &flight("a", 1, 3, vec![ok_at("a", 15.0, T2)])));
-        let b = committed(store.commit(&h.config, &flight("b", 1, 4, vec![error_at("b", "boom-b", T2)])));
-        let c = committed(store.commit(&h.config, &flight("c", 1, 5, vec![error_at("c", "boom-c", T2)])));
+        let b = committed(store.commit(
+            &h.config,
+            &flight("b", 1, 4, vec![error_at("b", "boom-b", T2)]),
+        ));
+        let c = committed(store.commit(
+            &h.config,
+            &flight("c", 1, 5, vec![error_at("c", "boom-c", T2)]),
+        ));
 
         assert_eq!(a.outcome, TerminalOutcome::Accepted);
         assert_eq!(b.outcome, TerminalOutcome::Failed);
@@ -1792,11 +1886,21 @@ mod tests {
         assert_eq!(b.before, vec![ok_at("b", 20.0, T1)]);
         assert_eq!(b.after.len(), 1);
         assert_eq!(b.after[0].status, "stale");
-        assert_eq!(b.after[0].updated_at.as_deref(), Some(T1), "original updatedAt");
+        assert_eq!(
+            b.after[0].updated_at.as_deref(),
+            Some(T1),
+            "original updatedAt"
+        );
         assert_eq!(first_used(&b.after[0]), Some(20.0), "original windows");
         assert_eq!(b.after[0].name, "Fake b");
         assert_eq!(b.after[0].error.as_deref(), Some("boom-b"));
-        assert_eq!(b.after[0].diagnostics.as_ref().map(|d| d.checked_at.as_str()), Some(T2));
+        assert_eq!(
+            b.after[0]
+                .diagnostics
+                .as_ref()
+                .map(|d| d.checked_at.as_str()),
+            Some(T2)
+        );
 
         // C: no cache of its own → an error row with empty windows.
         assert!(c.before.is_empty());
@@ -1823,7 +1927,10 @@ mod tests {
 
         let projected = store.project(&h.config).unwrap().providers;
         assert_eq!(
-            projected.iter().map(|row| (row.id.as_str(), row.status.as_str())).collect::<Vec<_>>(),
+            projected
+                .iter()
+                .map(|row| (row.id.as_str(), row.status.as_str()))
+                .collect::<Vec<_>>(),
             vec![("a", "ok"), ("b", "stale"), ("c", "error")]
         );
         assert_eq!(store.revision(), 6, "sync + 5 commits");
@@ -1831,7 +1938,10 @@ mod tests {
         // C fails again: its own previous error row is the "cache" now →
         // `stale` with empty windows (legacy M21), still never 0 %.
         h.at(T3);
-        let c_again = committed(store.commit(&h.config, &flight("c", 1, 6, vec![error_at("c", "boom-c again", T3)])));
+        let c_again = committed(store.commit(
+            &h.config,
+            &flight("c", 1, 6, vec![error_at("c", "boom-c again", T3)]),
+        ));
         assert_eq!(c_again.outcome, TerminalOutcome::Failed);
         assert_eq!(c_again.after[0].status, "stale");
         assert!(c_again.after[0].windows.is_empty());
@@ -1852,25 +1962,53 @@ mod tests {
         h.at(T1);
         let mut cached_name = error_at("golden-broken", "first failure", T1);
         cached_name.name = "Golden Broken (cached)".to_string();
-        let first = committed(store.commit(&h.config, &flight("golden-broken", 1, 1, vec![cached_name])));
+        let first =
+            committed(store.commit(&h.config, &flight("golden-broken", 1, 1, vec![cached_name])));
         assert_eq!(first.outcome, TerminalOutcome::Failed);
-        assert_eq!(first.after[0].status, "error", "no previous row of its own: stays error");
+        assert_eq!(
+            first.after[0].status, "error",
+            "no previous row of its own: stays error"
+        );
         assert!(first.after[0].windows.is_empty());
         assert_eq!(first.after[0].updated_at, None);
 
         h.at(T2);
         let second = committed(store.commit(
             &h.config,
-            &flight("golden-broken", 1, 2, vec![error_at("golden-broken", "second failure", T2)]),
+            &flight(
+                "golden-broken",
+                1,
+                2,
+                vec![error_at("golden-broken", "second failure", T2)],
+            ),
         ));
         let row = &second.after[0];
         assert_eq!(second.outcome, TerminalOutcome::Failed);
-        assert_eq!(row.status, "stale", "the previous error row is merged by id like any cache");
-        assert!(row.windows.is_empty(), "never 0 %: the preserved windows are empty");
-        assert_eq!(row.name, "Golden Broken (cached)", "name preserved from the previous row");
-        assert_eq!(row.updated_at, None, "the previous row's updatedAt is preserved");
-        assert_eq!(row.error.as_deref(), Some("second failure"), "the new failure");
-        assert_eq!(row.diagnostics.as_ref().map(|d| d.checked_at.as_str()), Some(T2));
+        assert_eq!(
+            row.status, "stale",
+            "the previous error row is merged by id like any cache"
+        );
+        assert!(
+            row.windows.is_empty(),
+            "never 0 %: the preserved windows are empty"
+        );
+        assert_eq!(
+            row.name, "Golden Broken (cached)",
+            "name preserved from the previous row"
+        );
+        assert_eq!(
+            row.updated_at, None,
+            "the previous row's updatedAt is preserved"
+        );
+        assert_eq!(
+            row.error.as_deref(),
+            Some("second failure"),
+            "the new failure"
+        );
+        assert_eq!(
+            row.diagnostics.as_ref().map(|d| d.checked_at.as_str()),
+            Some(T2)
+        );
         let state = instance(&store, &h.config, "golden-broken");
         assert_eq!(state.outcome, Some(TerminalOutcome::Failed));
         assert!(state.stale);
@@ -1894,15 +2032,36 @@ mod tests {
         h.at(T3);
         let merged = committed(cold.commit(
             &h.config,
-            &flight("golden-broken", 1, 1, vec![error_at("golden-broken", "Failed to load remote provider manifest", T3)]),
+            &flight(
+                "golden-broken",
+                1,
+                1,
+                vec![error_at(
+                    "golden-broken",
+                    "Failed to load remote provider manifest",
+                    T3,
+                )],
+            ),
         ));
         let projected = cold.project(&h.config).unwrap().providers.remove(0);
         assert_eq!(projected.status, "stale");
-        assert_eq!(projected.updated_at.as_deref(), Some("2026-05-05T05:05:05+00:00"));
+        assert_eq!(
+            projected.updated_at.as_deref(),
+            Some("2026-05-05T05:05:05+00:00")
+        );
         assert!(projected.windows.is_empty());
-        assert_eq!(projected.error.as_deref(), Some("Failed to load remote provider manifest"));
-        assert_eq!(projected.name, "Golden Broken", "projected with the config name");
-        assert_eq!(merged.after[0].name, "Fake golden-broken", "the stored row keeps the cached name");
+        assert_eq!(
+            projected.error.as_deref(),
+            Some("Failed to load remote provider manifest")
+        );
+        assert_eq!(
+            projected.name, "Golden Broken",
+            "projected with the config name"
+        );
+        assert_eq!(
+            merged.after[0].name, "Fake golden-broken",
+            "the stored row keeps the cached name"
+        );
         assert_eq!(merged.after[0].status, "stale");
         assert_eq!(merged.after[0].updated_at, projected.updated_at);
     }
@@ -1920,14 +2079,25 @@ mod tests {
         h.at(T2);
         let mut pending = ok_at("a", 10.0, T1);
         pending.status = "stale".to_string();
-        pending.error = Some("Latest quota result is awaiting a consistent confirmation (optimistic-percent-jump)".to_string());
+        pending.error = Some(
+            "Latest quota result is awaiting a consistent confirmation (optimistic-percent-jump)"
+                .to_string(),
+        );
         pending.windows[0].confidence = "unknown".to_string();
         let transition = committed(store.commit(&h.config, &flight("a", 1, 2, vec![pending])));
-        assert_eq!(transition.outcome, TerminalOutcome::Accepted, "no error row");
+        assert_eq!(
+            transition.outcome,
+            TerminalOutcome::Accepted,
+            "no error row"
+        );
         let state = instance(&store, &h.config, "a");
         assert!(state.stale);
         assert_eq!(state.last_attempt_at.as_deref(), Some(T2));
-        assert_eq!(state.last_success_at.as_deref(), Some(T1), "preserved data keeps the old success time");
+        assert_eq!(
+            state.last_success_at.as_deref(),
+            Some(T1),
+            "preserved data keeps the old success time"
+        );
     }
 
     #[test]
@@ -1983,22 +2153,39 @@ mod tests {
         // Rename, reorder, label overrides, hide a window, tray/screenshot flags.
         h.config.providers = vec![
             with_flags(
-                with_label(with_visible(remote("b", "Bee"), &["weekly"]), "weekly", "Bee Weekly"),
+                with_label(
+                    with_visible(remote("b", "Bee"), &["weekly"]),
+                    "weekly",
+                    "Bee Weekly",
+                ),
                 false,
                 true,
             ),
             remote("a", "A renamed"),
         ];
         let sync = store.sync_config(&h.config);
-        assert_eq!(sync, ConfigSync { bumped: Vec::new(), changed: true, urgent: false });
+        assert_eq!(
+            sync,
+            ConfigSync {
+                bumped: Vec::new(),
+                changed: true,
+                urgent: false
+            }
+        );
         assert_eq!(store.revision(), revision + 1);
         assert_eq!(store.generation_of("a"), Some(1));
         assert_eq!(store.generation_of("b"), Some(1));
         assert_eq!(store.previous_group("a").len(), 1, "rows are kept");
         assert_eq!(store.previous_group("b").len(), 1);
-        assert_eq!(stored_ids(&store), vec!["b", "a"], "rows follow the config order");
         assert_eq!(
-            store.view(&h.config, "s", "c", Vec::new()).config_presentation_revision,
+            stored_ids(&store),
+            vec!["b", "a"],
+            "rows follow the config order"
+        );
+        assert_eq!(
+            store
+                .view(&h.config, "s", "c", Vec::new())
+                .config_presentation_revision,
             2
         );
         let projected = store.project(&h.config).unwrap().providers;
@@ -2007,13 +2194,23 @@ mod tests {
         assert_eq!(projected[0].windows[0].label, "Bee Weekly");
         assert_eq!(projected[1].id, "a");
         assert_eq!(projected[1].name, "A renamed");
-        assert_eq!(instance(&store, &h.config, "a").outcome, Some(TerminalOutcome::Accepted), "no bump");
-        assert_eq!(instance(&store, &h.config, "a").last_success_at.as_deref(), Some(T1));
+        assert_eq!(
+            instance(&store, &h.config, "a").outcome,
+            Some(TerminalOutcome::Accepted),
+            "no bump"
+        );
+        assert_eq!(
+            instance(&store, &h.config, "a").last_success_at.as_deref(),
+            Some(T1)
+        );
     }
 
     #[test]
     fn credential_change_bumps_generation_and_drops_rows() {
-        let mut h = Harness::new(vec![with_env(remote("a", "A"), "API_KEY", "account-1"), remote("b", "B")]);
+        let mut h = Harness::new(vec![
+            with_env(remote("a", "A"), "API_KEY", "account-1"),
+            remote("b", "B"),
+        ]);
         let mut store = h.store();
         store.sync_config(&h.config);
         h.at(T1);
@@ -2029,7 +2226,11 @@ mod tests {
         assert!(sync.urgent, "accepted rows were dropped");
         assert_eq!(store.revision(), revision + 1);
         assert_eq!(store.generation_of("a"), Some(2));
-        assert_eq!(store.generation_of("b"), Some(1), "only the changed instance");
+        assert_eq!(
+            store.generation_of("b"),
+            Some(1),
+            "only the changed instance"
+        );
         assert_eq!(projected_ids(&store, &h.config), vec!["b"]);
         let state = instance(&store, &h.config, "a");
         assert!(state.row_ids.is_empty());
@@ -2037,17 +2238,24 @@ mod tests {
         assert_eq!(state.outcome, Some(TerminalOutcome::Superseded));
         assert_eq!(state.phase, InstancePhase::Idle);
         assert_eq!(state.flight_id, None);
-        assert_eq!(state.last_success_at, None, "the old identity's success is not the new one's");
+        assert_eq!(
+            state.last_success_at, None,
+            "the old identity's success is not the new one's"
+        );
         assert_eq!(state.last_attempt_at.as_deref(), Some(T1), "history");
         assert_eq!(store.previous_group("a"), Vec::<ProviderSnapshot>::new());
         assert!(store.has_data(), "other instances still have data");
 
         // The new generation's result lands normally.
         h.at(T2);
-        let transition = committed(store.commit(&h.config, &flight("a", 2, 4, vec![ok_at("a", 30.0, T2)])));
+        let transition =
+            committed(store.commit(&h.config, &flight("a", 2, 4, vec![ok_at("a", 30.0, T2)])));
         assert_eq!(transition.generation, 2);
         assert_eq!(row_values(&transition.after), vals(&[("a", Some(30.0))]));
-        assert_eq!(projected_values(&store, &h.config), vals(&[("a", Some(30.0)), ("b", Some(20.0))]));
+        assert_eq!(
+            projected_values(&store, &h.config),
+            vals(&[("a", Some(30.0)), ("b", Some(20.0))])
+        );
     }
 
     #[test]
@@ -2066,17 +2274,27 @@ mod tests {
         assert_eq!(sync.changed, true);
         assert!(!sync.urgent, "rows are kept");
         assert_eq!(store.revision(), revision + 1);
-        assert_eq!(projected_values(&store, &config), vals(&[("a", Some(10.0))]));
+        assert_eq!(
+            projected_values(&store, &config),
+            vals(&[("a", Some(10.0))])
+        );
         let state = instance(&store, &config, "a");
         assert_eq!(state.row_ids, vec!["a"]);
         assert!(state.stale, "waiting for the new generation");
         assert_eq!(state.outcome, Some(TerminalOutcome::Superseded));
-        assert_eq!(state.last_success_at.as_deref(), Some(T1), "same identity: history kept");
+        assert_eq!(
+            state.last_success_at.as_deref(),
+            Some(T1),
+            "same identity: history kept"
+        );
         assert_eq!(state.phase, InstancePhase::Idle);
 
         // Timeout and the global proxy follow the same policy.
         config.providers[0] = with_timeout(remote("a", "A"), 45);
-        assert_eq!(store.sync_config(&config).bumped, vec![("a".to_string(), 3)]);
+        assert_eq!(
+            store.sync_config(&config).bumped,
+            vec![("a".to_string(), 3)]
+        );
         config.network_proxy = Some(http_proxy());
         let sync = store.sync_config(&config);
         assert_eq!(sync.bumped, vec![("a".to_string(), 4)]);
@@ -2116,13 +2334,22 @@ mod tests {
         let sync = store.sync_config(&h.config);
         assert_eq!(sync.bumped, Vec::<(String, u64)>::new());
         assert_eq!(store.generation_of("a"), Some(2));
-        assert!(instance(&store, &h.config, "a").stale, "still waiting for generation 2's result");
+        assert!(
+            instance(&store, &h.config, "a").stale,
+            "still waiting for generation 2's result"
+        );
         h.config.providers[0] = with_visible(remote("a", "A"), &["daily"]);
-        assert_eq!(store.sync_config(&h.config).bumped, Vec::<(String, u64)>::new());
+        assert_eq!(
+            store.sync_config(&h.config).bumped,
+            Vec::<(String, u64)>::new()
+        );
 
         // An empty list shows every window: the widest state.
         h.config.providers[0] = with_visible(remote("a", "A"), &[]);
-        assert_eq!(store.sync_config(&h.config).bumped, vec![("a".to_string(), 3)]);
+        assert_eq!(
+            store.sync_config(&h.config).bumped,
+            vec![("a".to_string(), 3)]
+        );
         assert_eq!(store.previous_group("a").len(), 1);
     }
 
@@ -2136,9 +2363,17 @@ mod tests {
 
         h.config.providers = Vec::new();
         let sync = store.sync_config(&h.config);
-        assert_eq!(sync.bumped, Vec::<(String, u64)>::new(), "deleting keeps the count");
+        assert_eq!(
+            sync.bumped,
+            Vec::<(String, u64)>::new(),
+            "deleting keeps the count"
+        );
         assert!(sync.changed && sync.urgent, "rows were dropped");
-        assert_eq!(store.generation_of("a"), Some(1), "tombstone keeps the count");
+        assert_eq!(
+            store.generation_of("a"),
+            Some(1),
+            "tombstone keeps the count"
+        );
         assert_eq!(projected_ids(&store, &h.config), Vec::<String>::new());
         assert_eq!(store.previous_group("a"), Vec::<ProviderSnapshot>::new());
 
@@ -2154,7 +2389,10 @@ mod tests {
         );
         h.at(T2);
         committed(store.commit(&h.config, &flight("a", 2, 3, vec![ok_at("a", 20.0, T2)])));
-        assert_eq!(projected_values(&store, &h.config), vals(&[("a", Some(20.0))]));
+        assert_eq!(
+            projected_values(&store, &h.config),
+            vals(&[("a", Some(20.0))])
+        );
     }
 
     #[test]
@@ -2175,15 +2413,25 @@ mod tests {
         assert!(sync.urgent);
         assert_eq!(store.revision(), revision + 1);
         assert_eq!(projected_ids(&store, &h.config), vec!["b"]);
-        assert_eq!(store.generation_of("a"), Some(1), "entry kept as a tombstone");
+        assert_eq!(
+            store.generation_of("a"),
+            Some(1),
+            "entry kept as a tombstone"
+        );
         assert_eq!(store.previous_group("a"), Vec::<ProviderSnapshot>::new());
         let view = store.view(&h.config, "s", "c", Vec::new());
         assert_eq!(
-            view.instances.iter().map(|i| i.instance_id.as_str()).collect::<Vec<_>>(),
+            view.instances
+                .iter()
+                .map(|i| i.instance_id.as_str())
+                .collect::<Vec<_>>(),
             vec!["b"],
             "disabled instances are not in the view"
         );
-        assert!(!store.bump_generation(&h.config, "a"), "no bump for a disabled id");
+        assert!(
+            !store.bump_generation(&h.config, "a"),
+            "no bump for a disabled id"
+        );
         assert_eq!(store.revision(), revision + 1);
         assert_eq!(
             store.commit(&h.config, &flight("a", 1, 3, vec![ok_at("a", 1.0, T2)])),
@@ -2201,7 +2449,11 @@ mod tests {
     #[test]
     fn managed_secret_bump_uses_the_identity_policy() {
         let h = Harness::new(vec![
-            with_env(remote("a", "A"), "API_TOKEN", "${secret:providers/a/API_TOKEN}"),
+            with_env(
+                remote("a", "A"),
+                "API_TOKEN",
+                "${secret:providers/a/API_TOKEN}",
+            ),
             enabled(remote("off", "Off"), false),
         ]);
         let mut store = h.store();
@@ -2214,7 +2466,11 @@ mod tests {
         assert!(store.bump_generation(&h.config, "a"));
         assert_eq!(store.revision(), revision + 1);
         assert_eq!(store.generation_of("a"), Some(2));
-        assert_eq!(projected_ids(&store, &h.config), Vec::<String>::new(), "rows dropped");
+        assert_eq!(
+            projected_ids(&store, &h.config),
+            Vec::<String>::new(),
+            "rows dropped"
+        );
         let state = instance(&store, &h.config, "a");
         assert!(!state.stale);
         assert_eq!(state.last_success_at, None);
@@ -2225,7 +2481,11 @@ mod tests {
         for unknown in ["nope", "off"] {
             assert!(!store.bump_generation(&h.config, unknown));
         }
-        assert_eq!(store.revision(), revision + 1, "rejected bumps change nothing");
+        assert_eq!(
+            store.revision(),
+            revision + 1,
+            "rejected bumps change nothing"
+        );
         assert_eq!(
             store.commit(&h.config, &flight("a", 1, 2, vec![ok_at("a", 1.0, T2)])),
             CommitResult::Rejected(RejectReason::Superseded)
@@ -2259,7 +2519,10 @@ mod tests {
         assert_eq!(store.project(&h.config), before, "nothing changed");
         assert_eq!(instance(&store, &h.config, "a"), instance_before);
         assert_eq!(store.previous_group("a"), Vec::<ProviderSnapshot>::new());
-        assert_eq!(projected_values(&store, &h.config), vals(&[("b", Some(20.0))]));
+        assert_eq!(
+            projected_values(&store, &h.config),
+            vals(&[("b", Some(20.0))])
+        );
     }
 
     #[test]
@@ -2298,7 +2561,10 @@ mod tests {
             CommitResult::Rejected(RejectReason::Deleted)
         );
         assert_eq!(
-            store.commit(&h.config, &flight("never-existed", 1, 1, vec![ok_at("x", 1.0, T1)])),
+            store.commit(
+                &h.config,
+                &flight("never-existed", 1, 1, vec![ok_at("x", 1.0, T1)])
+            ),
             CommitResult::Rejected(RejectReason::Deleted)
         );
         assert_eq!(store.revision(), revision);
@@ -2323,10 +2589,16 @@ mod tests {
             "same generation number, but the identity changed"
         );
         assert_eq!(store.revision(), revision);
-        assert_eq!(projected_values(&store, &h.config), vals(&[("a", Some(10.0))]));
+        assert_eq!(
+            projected_values(&store, &h.config),
+            vals(&[("a", Some(10.0))])
+        );
 
         // A presentation-only edit does not reject.
-        h.config.providers[0] = named(with_env(remote("a", "A"), "API_KEY", "account-1"), "A renamed");
+        h.config.providers[0] = named(
+            with_env(remote("a", "A"), "API_KEY", "account-1"),
+            "A renamed",
+        );
         committed(store.commit(&h.config, &flight("a", 1, 3, vec![ok_at("a", 11.0, T2)])));
     }
 
@@ -2352,7 +2624,11 @@ mod tests {
             CommitResult::Rejected(RejectReason::Superseded)
         );
         assert_eq!(store.revision(), revision, "nothing changed");
-        assert_eq!(instance(&store, &h.config, "a").phase, InstancePhase::Running, "rejections never touch the phase");
+        assert_eq!(
+            instance(&store, &h.config, "a").phase,
+            InstancePhase::Running,
+            "rejections never touch the phase"
+        );
 
         // The next sync catches up with the generation.
         let sync = store.sync_config(&h.config);
@@ -2364,7 +2640,9 @@ mod tests {
     fn env_vars_order_does_not_bump_the_generation() {
         // `env_vars` is a `HashMap`: the signature is canonicalized with
         // sorted keys, so insertion/iteration order is irrelevant.
-        let keys = ["Z_KEY", "A_KEY", "M_KEY", "B_KEY", "Y_KEY", "C_KEY", "X_KEY", "D_KEY"];
+        let keys = [
+            "Z_KEY", "A_KEY", "M_KEY", "B_KEY", "Y_KEY", "C_KEY", "X_KEY", "D_KEY",
+        ];
         let build = |reverse: bool| {
             let mut provider = remote("a", "A");
             let mut order: Vec<&str> = keys.to_vec();
@@ -2378,8 +2656,14 @@ mod tests {
         };
         let forward = build(false);
         let backward = build(true);
-        let ProviderConfig::Remote { env_vars: forward_map, .. } = &forward;
-        let ProviderConfig::Remote { env_vars: backward_map, .. } = &backward;
+        let ProviderConfig::Remote {
+            env_vars: forward_map,
+            ..
+        } = &forward;
+        let ProviderConfig::Remote {
+            env_vars: backward_map,
+            ..
+        } = &backward;
         assert_eq!(forward_map, backward_map, "same bindings");
         let h = Harness::new(vec![forward.clone()]);
         let config_dir = h.temp.path();
@@ -2426,7 +2710,11 @@ mod tests {
         h.at(T1);
         committed(store.commit(&h.config, &flight("a", 1, 1, vec![ok_at("a", 10.0, T1)])));
         committed(store.commit(&h.config, &flight("b", 1, 2, vec![ok_at("b", 20.0, T1)])));
-        assert_eq!(store.generation_of("a"), Some(1), "missing files are part of the signature");
+        assert_eq!(
+            store.generation_of("a"),
+            Some(1),
+            "missing files are part of the signature"
+        );
 
         // A previously missing user-managed secret appears.
         std::fs::create_dir_all(&secrets).expect("secrets dir");
@@ -2436,27 +2724,46 @@ mod tests {
         assert!(sync.urgent);
         assert_eq!(store.generation_of("b"), Some(1));
         assert_eq!(projected_ids(&store, &h.config), vec!["b"]);
-        assert_eq!(store.sync_config(&h.config), empty_sync(), "stable until the file changes again");
+        assert_eq!(
+            store.sync_config(&h.config),
+            empty_sync(),
+            "stable until the file changes again"
+        );
 
         // Its metadata changes (length).
         std::fs::write(secrets.join("FAKE.txt"), "fixture-secret-2-longer").expect("rewrite");
-        assert_eq!(store.sync_config(&h.config).bumped, vec![("a".to_string(), 3)]);
+        assert_eq!(
+            store.sync_config(&h.config).bumped,
+            vec![("a".to_string(), 3)]
+        );
 
         // The quoted `${file:...}` target is fingerprinted the same way.
         std::fs::write(&cookie_path, "session=1").expect("cookie file");
-        assert_eq!(store.sync_config(&h.config).bumped, vec![("a".to_string(), 4)]);
+        assert_eq!(
+            store.sync_config(&h.config).bumped,
+            vec![("a".to_string(), 4)]
+        );
         std::fs::write(&cookie_path, "session=1; expanded").expect("rewrite");
-        assert_eq!(store.sync_config(&h.config).bumped, vec![("a".to_string(), 5)]);
+        assert_eq!(
+            store.sync_config(&h.config).bumped,
+            vec![("a".to_string(), 5)]
+        );
         assert_eq!(store.sync_config(&h.config), empty_sync());
         assert_eq!(store.generation_of("b"), Some(1));
 
         // Signatures are digests of metadata only and never leak contents.
         let debug = format!("{store:?}");
         for secret in ["fixture-secret-2-longer", "session=1; expanded"] {
-            assert!(!debug.contains(secret), "Debug never contains secret contents");
+            assert!(
+                !debug.contains(secret),
+                "Debug never contains secret contents"
+            );
         }
         let state = &store.instances["a"];
-        assert!(!debug.contains(&state.signature.identity) && !debug.contains(&state.signature.transport));
+        assert!(
+            !debug.contains(&state.signature.identity)
+                && !debug.contains(&state.signature.transport)
+        );
         assert_eq!(state.signature.identity.len(), 64);
         assert_eq!(state.signature.transport.len(), 64);
         let view = view_json(&store, &h.config);
@@ -2467,19 +2774,29 @@ mod tests {
     fn managed_secret_file_changes_bump_the_generation() {
         // `${secret:providers/INSTANCE/PARAM}` is fingerprinted like any
         // other credential file, in addition to the explicit bump.
-        let h = Harness::new(vec![with_env(remote("a", "A"), "API_TOKEN", "${secret:providers/a/API_TOKEN}")]);
+        let h = Harness::new(vec![with_env(
+            remote("a", "A"),
+            "API_TOKEN",
+            "${secret:providers/a/API_TOKEN}",
+        )]);
         let mut store = h.store();
         store.sync_config(&h.config);
         assert_eq!(store.generation_of("a"), Some(1));
         let managed = h.temp.path().join("secrets").join("providers").join("a");
         std::fs::create_dir_all(&managed).expect("managed dir");
         std::fs::write(managed.join("API_TOKEN.txt"), "fixture").expect("managed secret");
-        assert_eq!(store.sync_config(&h.config).bumped, vec![("a".to_string(), 2)]);
+        assert_eq!(
+            store.sync_config(&h.config).bumped,
+            vec![("a".to_string(), 2)]
+        );
     }
 
     #[test]
     fn identity_set_bump_is_urgent_and_a_cold_start_never_readopts_the_old_rows() {
-        let mut h = Harness::new(vec![with_env(remote("a", "A"), "API_KEY", "account-1"), remote("b", "B")]);
+        let mut h = Harness::new(vec![
+            with_env(remote("a", "A"), "API_KEY", "account-1"),
+            remote("b", "B"),
+        ]);
         let mut store = h.store();
         store.sync_config(&h.config);
         h.at(T1);
@@ -2488,17 +2805,31 @@ mod tests {
 
         h.config.providers[0] = with_env(remote("a", "A"), "API_KEY", "account-2");
         let sync = store.sync_config(&h.config);
-        assert!(sync.urgent, "the writer must flush before the view is published");
+        assert!(
+            sync.urgent,
+            "the writer must flush before the view is published"
+        );
 
         // The flushed projection (what a cold start finds on disk) has no
         // row for the old account, so it is never re-adopted by exact id.
         let flushed = store.project(&h.config).expect("data");
-        assert_eq!(flushed.providers.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), vec!["b"]);
+        assert_eq!(
+            flushed
+                .providers
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["b"]
+        );
         let mut cold = h.store();
         cold.load_legacy(&h.config, flushed);
         assert_eq!(projected_ids(&cold, &h.config), vec!["b"]);
         assert_eq!(cold.previous_group("a"), Vec::<ProviderSnapshot>::new());
-        assert_eq!(cold.generation_of("a"), Some(1), "a fresh process starts a fresh counter");
+        assert_eq!(
+            cold.generation_of("a"),
+            Some(1),
+            "a fresh process starts a fresh counter"
+        );
         assert_eq!(cold.sync_config(&h.config), empty_sync());
 
         // Rows kept → nothing to flush urgently.
@@ -2549,15 +2880,37 @@ mod tests {
         store.load_legacy(&h.config, snapshot);
         assert!(store.has_data());
         assert_eq!(store.revision(), revision + 1, "rows were adopted");
-        assert_eq!(projected_ids(&store, &h.config), vec!["a", "b"], "orphan, case-mismatched, advanced and duplicate rows stay out");
-        assert_eq!(store.previous_group("a"), vec![ok_at("a", 10.0, "2026-01-20T07:00:00Z")], "the first exact match, like the legacy read rule");
-        assert_eq!(store.previous_group("c"), Vec::<ProviderSnapshot>::new(), "c's generation advanced in this process");
-        assert_eq!(store.owners.keys().cloned().collect::<Vec<_>>(), vec!["a", "b"]);
+        assert_eq!(
+            projected_ids(&store, &h.config),
+            vec!["a", "b"],
+            "orphan, case-mismatched, advanced and duplicate rows stay out"
+        );
+        assert_eq!(
+            store.previous_group("a"),
+            vec![ok_at("a", 10.0, "2026-01-20T07:00:00Z")],
+            "the first exact match, like the legacy read rule"
+        );
+        assert_eq!(
+            store.previous_group("c"),
+            Vec::<ProviderSnapshot>::new(),
+            "c's generation advanced in this process"
+        );
+        assert_eq!(
+            store.owners.keys().cloned().collect::<Vec<_>>(),
+            vec!["a", "b"]
+        );
         let projected = store.project(&h.config).unwrap();
-        assert_eq!(projected.refreshed_at, "2026-01-20T08:00:00Z", "taken when the store has none yet");
+        assert_eq!(
+            projected.refreshed_at, "2026-01-20T08:00:00Z",
+            "taken when the store has none yet"
+        );
         let a = instance(&store, &h.config, "a");
         assert_eq!(a.row_ids, vec!["a"]);
-        assert_eq!(a.last_success_at.as_deref(), Some("2026-01-20T07:00:00Z"), "from the row's updatedAt");
+        assert_eq!(
+            a.last_success_at.as_deref(),
+            Some("2026-01-20T07:00:00Z"),
+            "from the row's updatedAt"
+        );
         assert_eq!(a.outcome, None);
         assert_eq!(a.phase, InstancePhase::Idle);
         assert!(!a.stale);
@@ -2570,7 +2923,10 @@ mod tests {
             AppSnapshot {
                 schema_version: 1,
                 refreshed_at: "2026-01-20T08:00:00Z".to_string(),
-                providers: vec![ok_at("a", 10.0, "2026-01-20T07:00:00Z"), ok_at("b", 20.0, "2026-01-20T07:30:00Z")],
+                providers: vec![
+                    ok_at("a", 10.0, "2026-01-20T07:00:00Z"),
+                    ok_at("b", 20.0, "2026-01-20T07:30:00Z"),
+                ],
             },
         );
         assert_eq!(store.revision(), revision);
@@ -2614,12 +2970,18 @@ mod tests {
         );
         assert_eq!(store.revision(), 1);
         assert_eq!(store.generation_of("a"), Some(1));
-        assert_eq!(store.view(&h.config, "s", "c", Vec::new()).config_presentation_revision, 1);
+        assert_eq!(
+            store
+                .view(&h.config, "s", "c", Vec::new())
+                .config_presentation_revision,
+            1
+        );
         // The following sync of the same config is a no-op.
         assert_eq!(store.sync_config(&h.config), empty_sync());
         assert_eq!(store.revision(), 1);
         assert_eq!(
-            serde_json::to_value(store.view(&h.config, "s", "c", Vec::new())).unwrap()["instances"][0]["lastSuccessAt"],
+            serde_json::to_value(store.view(&h.config, "s", "c", Vec::new())).unwrap()["instances"]
+                [0]["lastSuccessAt"],
             json!(T1)
         );
     }
@@ -2637,39 +2999,71 @@ mod tests {
                 providers: vec![ok_at("a", 10.0, T1), ok_at("b", 20.0, T1)],
             },
         );
-        assert_eq!(store.project(&h.config).unwrap().refreshed_at, "2026-01-20T08:00:00Z");
+        assert_eq!(
+            store.project(&h.config).unwrap().refreshed_at,
+            "2026-01-20T08:00:00Z"
+        );
         let revision = store.revision();
 
         h.at(T2);
         committed(store.commit(&h.config, &flight("a", 1, 1, vec![ok_at("a", 15.0, T2)])));
         assert_eq!(store.revision(), revision + 1);
-        assert_eq!(store.project(&h.config).unwrap().refreshed_at, "2026-01-20T08:00:00Z", "partial: unchanged");
+        assert_eq!(
+            store.project(&h.config).unwrap().refreshed_at,
+            "2026-01-20T08:00:00Z",
+            "partial: unchanged"
+        );
 
         store.mark_round_finished(T3);
         assert_eq!(store.revision(), revision + 2);
         assert_eq!(store.project(&h.config).unwrap().refreshed_at, T3);
-        assert_eq!(store.view(&h.config, "s", "c", Vec::new()).snapshot.unwrap().refreshed_at, T3);
+        assert_eq!(
+            store
+                .view(&h.config, "s", "c", Vec::new())
+                .snapshot
+                .unwrap()
+                .refreshed_at,
+            T3
+        );
     }
 
     #[test]
     fn mark_round_finished_makes_a_zero_enabled_round_a_snapshot() {
         // A full refresh with no enabled instance must return an empty
         // snapshot (legacy behaviour), not `None`.
-        let h = Harness::new(vec![enabled(remote("off", "Off"), false), enabled(remote("later", "Later"), false)]);
+        let h = Harness::new(vec![
+            enabled(remote("off", "Off"), false),
+            enabled(remote("later", "Later"), false),
+        ]);
         let mut store = h.store();
         store.sync_config(&h.config);
         assert!(!store.has_data());
-        assert_eq!(store.project(&h.config), None, "before the first finished ticket");
+        assert_eq!(
+            store.project(&h.config),
+            None,
+            "before the first finished ticket"
+        );
 
         store.mark_round_finished(T1);
         assert!(store.has_data());
         assert_eq!(
             store.project(&h.config),
-            Some(AppSnapshot { schema_version: 1, providers: Vec::new(), refreshed_at: T1.to_string() })
+            Some(AppSnapshot {
+                schema_version: 1,
+                providers: Vec::new(),
+                refreshed_at: T1.to_string()
+            })
         );
         let view = store.view(&h.config, "s", "c", Vec::new());
-        assert_eq!(view.snapshot.as_ref().map(|s| s.providers.len()), Some(0), "snapshot is Some(empty), not null");
-        assert_eq!(serde_json::to_value(&view).unwrap()["snapshot"]["providers"], json!([]));
+        assert_eq!(
+            view.snapshot.as_ref().map(|s| s.providers.len()),
+            Some(0),
+            "snapshot is Some(empty), not null"
+        );
+        assert_eq!(
+            serde_json::to_value(&view).unwrap()["snapshot"]["providers"],
+            json!([])
+        );
     }
 
     #[test]
@@ -2690,7 +3084,13 @@ mod tests {
         );
         assert!(store.has_data());
         assert_eq!(projected_ids(&store, &h.config), vec!["b"]);
-        assert_eq!(store.view(&h.config, "s", "c", Vec::new()).snapshot.is_some(), true);
+        assert_eq!(
+            store
+                .view(&h.config, "s", "c", Vec::new())
+                .snapshot
+                .is_some(),
+            true
+        );
 
         // An existing cache file without adoptable rows still yields a
         // snapshot, like the legacy read path.
@@ -2698,12 +3098,20 @@ mod tests {
         empty.sync_config(&h.config);
         empty.load_legacy(
             &h.config,
-            AppSnapshot { schema_version: 1, refreshed_at: T1.to_string(), providers: vec![ok_at("orphan", 1.0, T1)] },
+            AppSnapshot {
+                schema_version: 1,
+                refreshed_at: T1.to_string(),
+                providers: vec![ok_at("orphan", 1.0, T1)],
+            },
         );
         assert!(empty.has_data());
         assert_eq!(
             empty.project(&h.config),
-            Some(AppSnapshot { schema_version: 1, providers: Vec::new(), refreshed_at: T1.to_string() })
+            Some(AppSnapshot {
+                schema_version: 1,
+                providers: Vec::new(),
+                refreshed_at: T1.to_string()
+            })
         );
     }
 
@@ -2729,9 +3137,11 @@ mod tests {
             reset_text: None,
             confidence: "exact".to_string(),
         };
-        let mut h = Harness::new(vec![
-            with_label(with_visible(remote("remote-a", "Remote A"), &["weekly", "daily"]), "weekly", "Renamed Weekly"),
-        ]);
+        let mut h = Harness::new(vec![with_label(
+            with_visible(remote("remote-a", "Remote A"), &["weekly", "daily"]),
+            "weekly",
+            "Renamed Weekly",
+        )]);
         let mut store = h.store();
         store.sync_config(&h.config);
         let mut row = ok_at("remote-a", 10.0, T1);
@@ -2741,16 +3151,26 @@ mod tests {
 
         let projected = store.project(&h.config).unwrap();
         assert_eq!(projected.schema_version, 1);
-        assert_eq!(projected.providers[0].name, "Remote A", "config name overrides the row name");
         assert_eq!(
-            projected.providers[0].windows.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
+            projected.providers[0].name, "Remote A",
+            "config name overrides the row name"
+        );
+        assert_eq!(
+            projected.providers[0]
+                .windows
+                .iter()
+                .map(|w| w.id.as_str())
+                .collect::<Vec<_>>(),
             vec!["weekly", "daily"]
         );
         assert_eq!(projected.providers[0].windows[0].label, "Renamed Weekly");
         // The stored rows are never mutated by projecting.
         assert_eq!(store.previous_group("remote-a")[0].windows.len(), 3);
         assert_eq!(store.previous_group("remote-a")[0].name, "Fake remote-a");
-        assert_eq!(store.previous_group("remote-a")[0].windows[0].label, "daily");
+        assert_eq!(
+            store.previous_group("remote-a")[0].windows[0].label,
+            "daily"
+        );
 
         // Rename/reorder/disable apply immediately to the same rows.
         h.config.providers = vec![
@@ -2758,12 +3178,26 @@ mod tests {
             enabled(remote("remote-a", "Remote A"), false),
         ];
         store.sync_config(&h.config);
-        committed(store.commit(&h.config, &flight("remote-b", 1, 2, vec![ok_at("remote-b", 10.0, T1)])));
+        committed(store.commit(
+            &h.config,
+            &flight("remote-b", 1, 2, vec![ok_at("remote-b", 10.0, T1)]),
+        ));
         let projected = store.project(&h.config).unwrap();
-        assert_eq!(projected.providers.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["remote-b"]);
+        assert_eq!(
+            projected
+                .providers
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["remote-b"]
+        );
         assert_eq!(projected.providers[0].name, "Renamed B");
         assert_eq!(projected.providers[0].windows[0].label, "Renamed Weekly");
-        assert_eq!(projected_ids(&store, &h.config), vec!["remote-b"], "disabled rows are not projected");
+        assert_eq!(
+            projected_ids(&store, &h.config),
+            vec!["remote-b"],
+            "disabled rows are not projected"
+        );
         // Stored rows never carry the projection's name.
         assert_eq!(store.previous_group("remote-b")[0].name, "Fake remote-b");
     }
@@ -2775,7 +3209,8 @@ mod tests {
         let f03 = parse_fixture(FIXTURES[2].1);
         let f04 = parse_fixture(FIXTURES[3].1);
         let f05 = parse_fixture(FIXTURES[4].1);
-        let legacy: AppSnapshot = serde_json::from_value(f01["snapshot"].clone()).expect("legacy AppSnapshot");
+        let legacy: AppSnapshot =
+            serde_json::from_value(f01["snapshot"].clone()).expect("legacy AppSnapshot");
 
         let mut h = Harness::new(vec![
             remote("fixture-a", "Fixture A"),
@@ -2787,103 +3222,230 @@ mod tests {
         let (session, context) = ("fixture-session-0001", "fixturectx00000001");
         let mut last_revision = 0_u64;
         let mut last_presentation = 0_u64;
-        let mut check = |store: &SnapshotStore, config: &AppConfig, fixture: &Value, label: &str| {
-            let view = store.view(config, session, context, fixture_rounds(fixture));
-            let emitted = serde_json::to_value(&view).expect("view serializes");
-            assert_eq!(key_set(&emitted), key_set(fixture), "{label}: top-level keys");
-            for key in ["schemaVersion", "sessionId", "contextId"] {
-                assert_eq!(emitted[key], fixture[key], "{label}: {key}");
-            }
-            assert_eq!(emitted["rounds"], fixture["rounds"], "{label}: rounds are byte-exact");
-            assert_eq!(emitted.get("snapshot").is_some(), true, "{label}: snapshot key present");
-            assert_eq!(view.revision, store.revision(), "{label}: the store's revision");
-            assert!(view.revision > last_revision, "{label}: revision is monotonic");
-            assert!(view.config_presentation_revision >= last_presentation, "{label}: presentation revision is monotonic");
-            last_revision = view.revision;
-            last_presentation = view.config_presentation_revision;
-            (view, emitted)
-        };
+        let mut check =
+            |store: &SnapshotStore, config: &AppConfig, fixture: &Value, label: &str| {
+                let view = store.view(config, session, context, fixture_rounds(fixture));
+                let emitted = serde_json::to_value(&view).expect("view serializes");
+                assert_eq!(
+                    key_set(&emitted),
+                    key_set(fixture),
+                    "{label}: top-level keys"
+                );
+                for key in ["schemaVersion", "sessionId", "contextId"] {
+                    assert_eq!(emitted[key], fixture[key], "{label}: {key}");
+                }
+                assert_eq!(
+                    emitted["rounds"], fixture["rounds"],
+                    "{label}: rounds are byte-exact"
+                );
+                assert_eq!(
+                    emitted.get("snapshot").is_some(),
+                    true,
+                    "{label}: snapshot key present"
+                );
+                assert_eq!(
+                    view.revision,
+                    store.revision(),
+                    "{label}: the store's revision"
+                );
+                assert!(
+                    view.revision > last_revision,
+                    "{label}: revision is monotonic"
+                );
+                assert!(
+                    view.config_presentation_revision >= last_presentation,
+                    "{label}: presentation revision is monotonic"
+                );
+                last_revision = view.revision;
+                last_presentation = view.config_presentation_revision;
+                (view, emitted)
+            };
 
         // 01: legacy data adopted, round 100 started, all four running.
         store.load_legacy(&h.config, legacy);
         assert_eq!(store.revision(), 1, "the legacy load is revision 1");
-        for (id, flight_id) in [("fixture-a", 11), ("fixture-b", 12), ("fixture-c", 13), ("fixture-d", 14)] {
+        for (id, flight_id) in [
+            ("fixture-a", 11),
+            ("fixture-b", 12),
+            ("fixture-c", 13),
+            ("fixture-d", 14),
+        ] {
             assert!(store.set_phase(id, InstancePhase::Running, Some(flight_id)));
         }
         let (view, emitted) = check(&store, &h.config, &f01, "01-pending");
-        assert_eq!(emitted["instances"], f01["instances"], "01: instances are byte-exact");
+        assert_eq!(
+            emitted["instances"], f01["instances"],
+            "01: instances are byte-exact"
+        );
         assert_eq!(view.revision, 5, "one revision per phase change");
-        assert_eq!(emitted["configPresentationRevision"], f01["configPresentationRevision"]);
-        assert_eq!(normalize(emitted["snapshot"].clone()), normalize(f01["snapshot"].clone()), "01: snapshot");
+        assert_eq!(
+            emitted["configPresentationRevision"],
+            f01["configPresentationRevision"]
+        );
+        assert_eq!(
+            normalize(emitted["snapshot"].clone()),
+            normalize(f01["snapshot"].clone()),
+            "01: snapshot"
+        );
         let pending_refreshed_at = view.snapshot.as_ref().unwrap().refreshed_at.clone();
 
         // 04 → 02: C then D accepted while A and B run (revision 6, 7).
-        let commit = |store: &mut SnapshotStore, id: &str, flight_id: u64, used: f64, updated_at: &str| {
-            committed(store.commit(&h.config, &flight(id, 1, flight_id, vec![fixture_row(id, &format!("Fixture {}", id.to_uppercase().chars().last().unwrap()), used, updated_at)])))
-        };
+        let commit =
+            |store: &mut SnapshotStore, id: &str, flight_id: u64, used: f64, updated_at: &str| {
+                committed(store.commit(
+                    &h.config,
+                    &flight(
+                        id,
+                        1,
+                        flight_id,
+                        vec![fixture_row(
+                            id,
+                            &format!("Fixture {}", id.to_uppercase().chars().last().unwrap()),
+                            used,
+                            updated_at,
+                        )],
+                    ),
+                ))
+            };
         h.at("2026-11-30T10:00:01.100Z");
-        let c = commit(&mut store, "fixture-c", 13, 55.0, "2026-11-30T10:00:01.200Z");
+        let c = commit(
+            &mut store,
+            "fixture-c",
+            13,
+            55.0,
+            "2026-11-30T10:00:01.200Z",
+        );
         assert_eq!(c.revision, 6);
         let (_, emitted) = check(&store, &h.config, &f04, "04-stale-revision");
-        assert_eq!(emitted["instances"], f04["instances"], "04: instances are byte-exact");
+        assert_eq!(
+            emitted["instances"], f04["instances"],
+            "04: instances are byte-exact"
+        );
         // (The fixture's D row carries a copy-pasted `resetAt`; every other
         // snapshot field matches.)
         for (emitted_row, expected_row) in normalize(emitted["snapshot"]["providers"].clone())
             .as_array()
             .unwrap()
             .iter()
-            .zip(normalize(f04["snapshot"]["providers"].clone()).as_array().unwrap())
+            .zip(
+                normalize(f04["snapshot"]["providers"].clone())
+                    .as_array()
+                    .unwrap(),
+            )
         {
             assert_eq!(emitted_row["id"], expected_row["id"]);
             assert_eq!(emitted_row["updatedAt"], expected_row["updatedAt"]);
-            assert_eq!(emitted_row["windows"][0]["usedPercent"], expected_row["windows"][0]["usedPercent"]);
+            assert_eq!(
+                emitted_row["windows"][0]["usedPercent"],
+                expected_row["windows"][0]["usedPercent"]
+            );
         }
-        assert_eq!(emitted["snapshot"]["refreshedAt"], f04["snapshot"]["refreshedAt"]);
+        assert_eq!(
+            emitted["snapshot"]["refreshedAt"],
+            f04["snapshot"]["refreshedAt"]
+        );
         h.at("2026-11-30T10:00:01.300Z");
-        commit(&mut store, "fixture-d", 14, 45.0, "2026-11-30T10:00:01.400Z");
+        commit(
+            &mut store,
+            "fixture-d",
+            14,
+            45.0,
+            "2026-11-30T10:00:01.400Z",
+        );
         let (view, emitted) = check(&store, &h.config, &f02, "02-c-first");
-        assert_eq!(emitted["instances"], f02["instances"], "02: instances are byte-exact");
+        assert_eq!(
+            emitted["instances"], f02["instances"],
+            "02: instances are byte-exact"
+        );
         assert_eq!(view.revision, 7);
-        assert_eq!(normalize(emitted["snapshot"].clone()), normalize(f02["snapshot"].clone()), "02: snapshot");
-        assert_eq!(view.snapshot.as_ref().unwrap().refreshed_at, pending_refreshed_at, "refreshedAt moves only when the round finishes");
+        assert_eq!(
+            normalize(emitted["snapshot"].clone()),
+            normalize(f02["snapshot"].clone()),
+            "02: snapshot"
+        );
+        assert_eq!(
+            view.snapshot.as_ref().unwrap().refreshed_at,
+            pending_refreshed_at,
+            "refreshedAt moves only when the round finishes"
+        );
 
         // 03: A accepted, B failed with cache (revision 8, 9); the round
         // finishes (revision 10).
         h.at("2026-11-30T10:00:01.700Z");
-        commit(&mut store, "fixture-a", 11, 75.0, "2026-11-30T10:00:01.800Z");
+        commit(
+            &mut store,
+            "fixture-a",
+            11,
+            75.0,
+            "2026-11-30T10:00:01.800Z",
+        );
         h.at("2026-11-30T10:00:03.900Z");
-        let b = committed(store.commit(&h.config, &flight("fixture-b", 1, 12, vec![timed_out_b()])));
+        let b =
+            committed(store.commit(&h.config, &flight("fixture-b", 1, 12, vec![timed_out_b()])));
         assert_eq!(b.outcome, TerminalOutcome::Failed);
         let (view, emitted) = check(&store, &h.config, &f03, "03-failed-stale (before finish)");
-        assert_eq!(emitted["instances"], f03["instances"], "03: instances are byte-exact");
-        assert_eq!(normalize(emitted["snapshot"]["providers"].clone()), normalize(f03["snapshot"]["providers"].clone()), "03: providers");
-        assert_eq!(view.snapshot.as_ref().unwrap().refreshed_at, pending_refreshed_at, "a commit alone never moves refreshedAt");
+        assert_eq!(
+            emitted["instances"], f03["instances"],
+            "03: instances are byte-exact"
+        );
+        assert_eq!(
+            normalize(emitted["snapshot"]["providers"].clone()),
+            normalize(f03["snapshot"]["providers"].clone()),
+            "03: providers"
+        );
+        assert_eq!(
+            view.snapshot.as_ref().unwrap().refreshed_at,
+            pending_refreshed_at,
+            "a commit alone never moves refreshedAt"
+        );
         store.mark_round_finished("2026-11-30T10:00:04.000Z");
         let (view, emitted) = check(&store, &h.config, &f03, "03-failed-stale (finished)");
         assert_eq!(view.revision, 10);
-        assert_eq!(normalize(emitted["snapshot"].clone()), normalize(f03["snapshot"].clone()), "03: snapshot after the round finished");
-        assert_eq!(store.project(&h.config).unwrap().refreshed_at, "2026-11-30T10:00:04.000Z");
+        assert_eq!(
+            normalize(emitted["snapshot"].clone()),
+            normalize(f03["snapshot"].clone()),
+            "03: snapshot after the round finished"
+        );
+        assert_eq!(
+            store.project(&h.config).unwrap().refreshed_at,
+            "2026-11-30T10:00:04.000Z"
+        );
 
         // 05: B renamed; A's credentials changed → generation 2, rows dropped
         // (revision 11); the coordinator queues the new generation (12).
         let ProviderConfig::Remote { name, .. } = &mut h.config.providers[1];
         *name = "Fixture B renamed".to_string();
-        h.config.providers[0] = with_env(remote("fixture-a", "Fixture A"), "API_KEY", "fixture-account-2");
+        h.config.providers[0] = with_env(
+            remote("fixture-a", "Fixture A"),
+            "API_KEY",
+            "fixture-account-2",
+        );
         let sync = store.sync_config(&h.config);
         assert_eq!(sync.bumped, vec![("fixture-a".to_string(), 2)]);
         assert!(sync.urgent);
         let (view, emitted) = check(&store, &h.config, &f05, "05-generation-change");
         assert_eq!(view.revision, 11);
-        assert_eq!(emitted["configPresentationRevision"], f05["configPresentationRevision"], "05: the rename advanced the presentation revision");
+        assert_eq!(
+            emitted["configPresentationRevision"], f05["configPresentationRevision"],
+            "05: the rename advanced the presentation revision"
+        );
         assert_eq!(
             normalize(without_diagnostics(emitted["snapshot"].clone())),
             normalize(without_diagnostics(f05["snapshot"].clone())),
             "05: snapshot without A, B renamed"
         );
         assert_eq!(view.config_presentation_revision, 2);
-        assert!(store.set_phase("fixture-a", InstancePhase::Queued, None), "the coordinator queues the new generation");
-        let emitted = serde_json::to_value(store.view(&h.config, session, context, fixture_rounds(&f05))).unwrap();
-        assert_eq!(emitted["instances"], f05["instances"], "05: instances are byte-exact");
+        assert!(
+            store.set_phase("fixture-a", InstancePhase::Queued, None),
+            "the coordinator queues the new generation"
+        );
+        let emitted =
+            serde_json::to_value(store.view(&h.config, session, context, fixture_rounds(&f05)))
+                .unwrap();
+        assert_eq!(
+            emitted["instances"], f05["instances"],
+            "05: instances are byte-exact"
+        );
         assert_eq!(store.revision(), 12);
         assert_eq!(last_revision, 11);
     }
@@ -2923,10 +3485,16 @@ mod tests {
         let h2 = Harness::new(vec![remote("shared", "Two")]);
         let mut one = h1.store();
         let mut two = h2.store();
-        assert_ne!(context_key(&h1.config_path()), context_key(&h2.config_path()));
+        assert_ne!(
+            context_key(&h1.config_path()),
+            context_key(&h2.config_path())
+        );
         one.sync_config(&h1.config);
         h1.at(T1);
-        let transition = committed(one.commit(&h1.config, &flight("shared", 1, 1, vec![ok_at("shared", 10.0, T1)])));
+        let transition = committed(one.commit(
+            &h1.config,
+            &flight("shared", 1, 1, vec![ok_at("shared", 10.0, T1)]),
+        ));
         assert_eq!(transition.context_key, context_key(&h1.config_path()));
 
         two.sync_config(&h2.config);
@@ -2935,8 +3503,15 @@ mod tests {
         assert_eq!(two.previous_group("shared"), Vec::<ProviderSnapshot>::new());
         assert_eq!(two.project(&h2.config), None);
         assert_eq!(one.revision(), 2);
-        assert_eq!(projected_values(&one, &h1.config), vals(&[("shared", Some(10.0))]));
-        assert_eq!(one.project(&h2.config).unwrap().providers[0].name, "Two", "the same rows projected under another config/name, nothing shared");
+        assert_eq!(
+            projected_values(&one, &h1.config),
+            vals(&[("shared", Some(10.0))])
+        );
+        assert_eq!(
+            one.project(&h2.config).unwrap().providers[0].name,
+            "Two",
+            "the same rows projected under another config/name, nothing shared"
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -2946,7 +3521,11 @@ mod tests {
     #[test]
     fn random_operations_keep_the_revision_strictly_increasing() {
         let mut rng = rand::rngs::StdRng::seed_from_u64(0x5eed_0001);
-        let mut h = Harness::new(vec![remote("pa", "PA"), remote("pb", "PB"), remote("pc", "PC")]);
+        let mut h = Harness::new(vec![
+            remote("pa", "PA"),
+            remote("pb", "PB"),
+            remote("pc", "PC"),
+        ]);
         let mut store = h.store();
         assert!(store.sync_config(&h.config).changed);
         let mut last = store.revision();
@@ -2954,13 +3533,23 @@ mod tests {
         let mut committed_count = 0_u32;
 
         for step in 0..200_u32 {
-            h.at(&format!("2026-03-{:02}T{:02}:{:02}:{:02}Z", 1 + step / 50 % 28, step / 60 % 24, step % 60, step % 60));
+            h.at(&format!(
+                "2026-03-{:02}T{:02}:{:02}:{:02}Z",
+                1 + step / 50 % 28,
+                step / 60 % 24,
+                step % 60,
+                step % 60
+            ));
             let before = store.revision();
             let now = h.clock.now_rfc3339();
             let id = ["pa", "pb", "pc"][rng.random_range(0..3)];
             let generation = store.generation_of(id).unwrap_or(1);
             // Sometimes deliberately stale.
-            let generation = if rng.random_bool(0.2) { generation.saturating_sub(1) } else { generation };
+            let generation = if rng.random_bool(0.2) {
+                generation.saturating_sub(1)
+            } else {
+                generation
+            };
             let flight_id = u64::from(step) + 1;
 
             match rng.random_range(0..7) {
@@ -2973,15 +3562,30 @@ mod tests {
                         group.push(error_at("pb", "collides", &now));
                     }
                     let result = store.commit(&h.config, &flight(id, generation, flight_id, group));
-                    if assert_revision_step(&store, before, &result) { committed_count += 1 } else { rejected_count += 1 }
+                    if assert_revision_step(&store, before, &result) {
+                        committed_count += 1
+                    } else {
+                        rejected_count += 1
+                    }
                 }
                 2 => {
-                    let result = store.commit(&h.config, &flight(id, generation, flight_id, vec![error_at(id, "boom", &now)]));
-                    if assert_revision_step(&store, before, &result) { committed_count += 1 } else { rejected_count += 1 }
+                    let result = store.commit(
+                        &h.config,
+                        &flight(id, generation, flight_id, vec![error_at(id, "boom", &now)]),
+                    );
+                    if assert_revision_step(&store, before, &result) {
+                        committed_count += 1
+                    } else {
+                        rejected_count += 1
+                    }
                 }
                 3 => {
                     let result = store.commit(&h.config, &crash(id, generation, flight_id));
-                    if assert_revision_step(&store, before, &result) { committed_count += 1 } else { rejected_count += 1 }
+                    if assert_revision_step(&store, before, &result) {
+                        committed_count += 1
+                    } else {
+                        rejected_count += 1
+                    }
                 }
                 4 => {
                     let index = rng.random_range(0..h.config.providers.len());
@@ -2992,12 +3596,16 @@ mod tests {
                         1 => enabled(provider, !was_enabled),
                         2 => with_env(provider, "K", &format!("v{step}")),
                         3 => with_proxy(provider, &format!("http://127.0.0.1:{step}")),
-                        _ => with_visible(provider, match step % 4 {
-                            0 => vec![],
-                            1 => vec!["weekly"],
-                            2 => vec!["weekly", "daily"],
-                            _ => vec!["daily"],
-                        }.as_slice()),
+                        _ => with_visible(
+                            provider,
+                            match step % 4 {
+                                0 => vec![],
+                                1 => vec!["weekly"],
+                                2 => vec!["weekly", "daily"],
+                                _ => vec!["daily"],
+                            }
+                            .as_slice(),
+                        ),
                     };
                     let sync = store.sync_config(&h.config);
                     if sync.changed {
@@ -3010,7 +3618,11 @@ mod tests {
                     }
                 }
                 5 => {
-                    assert_eq!(store.sync_config(&h.config), empty_sync(), "an unchanged config changes nothing");
+                    assert_eq!(
+                        store.sync_config(&h.config),
+                        empty_sync(),
+                        "an unchanged config changes nothing"
+                    );
                     assert_eq!(store.revision(), before);
                 }
                 6 => {
@@ -3020,17 +3632,26 @@ mod tests {
                 _ => unreachable!(),
             }
             assert!(store.revision() >= last, "revision never decreases");
-            assert!(store.revision() <= before + 1, "at most one revision per operation");
+            assert!(
+                store.revision() <= before + 1,
+                "at most one revision per operation"
+            );
             last = store.revision();
             assert_invariants(&store);
             let view = store.view(&h.config, "s", "c", Vec::new());
             assert_eq!(view.revision, store.revision());
             assert_eq!(view.snapshot.is_some(), store.has_data());
             if let Some(snapshot) = view.snapshot {
-                assert_eq!(snapshot.refreshed_at, store.project(&h.config).unwrap().refreshed_at);
+                assert_eq!(
+                    snapshot.refreshed_at,
+                    store.project(&h.config).unwrap().refreshed_at
+                );
             }
         }
         assert!(last >= 2);
-        assert!(committed_count > 0 && rejected_count > 0, "both paths were exercised: {committed_count} committed, {rejected_count} rejected");
+        assert!(
+            committed_count > 0 && rejected_count > 0,
+            "both paths were exercised: {committed_count} committed, {rejected_count} rejected"
+        );
     }
 }

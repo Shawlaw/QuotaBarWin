@@ -240,10 +240,7 @@ fn detect_window_events(
             }
             let (event_type, severity) = if previous_cycle_unused {
                 details["resetAtBefore"] = serde_json::json!(previous_window.reset_at);
-                (
-                    NOTIFICATION_EVENT_QUOTA_RESET_TIME_CHANGED,
-                    SEVERITY_INFO,
-                )
+                (NOTIFICATION_EVENT_QUOTA_RESET_TIME_CHANGED, SEVERITY_INFO)
             } else {
                 (NOTIFICATION_EVENT_QUOTA_RESET, SEVERITY_POSITIVE)
             };
@@ -302,8 +299,7 @@ fn detect_window_events(
         // passed boundary is still a cycle roll: usage dropping to a fresh
         // cycle is a reset, and an unused window is an expiry-time change;
         // without this branch the edge would be lost while the field is null.
-        let usage_dropped_to_fresh_cycle =
-            matches!((previous_used, current_used), (Some(previous_used), Some(current_used)) if current_used < previous_used);
+        let usage_dropped_to_fresh_cycle = matches!((previous_used, current_used), (Some(previous_used), Some(current_used)) if current_used < previous_used);
         if previous_cycle_unused || usage_dropped_to_fresh_cycle {
             let mut details = serde_json::json!({
                 "resetAt": current_window.reset_at,
@@ -317,10 +313,7 @@ fn detect_window_events(
             }
             let (event_type, severity) = if previous_cycle_unused {
                 details["resetAtBefore"] = serde_json::json!(previous_window.reset_at);
-                (
-                    NOTIFICATION_EVENT_QUOTA_RESET_TIME_CHANGED,
-                    SEVERITY_INFO,
-                )
+                (NOTIFICATION_EVENT_QUOTA_RESET_TIME_CHANGED, SEVERITY_INFO)
             } else {
                 (NOTIFICATION_EVENT_QUOTA_RESET, SEVERITY_POSITIVE)
             };
@@ -335,7 +328,8 @@ fn detect_window_events(
     }
 
     let previous_remaining = previous_window.remaining_percent;
-    if let (Some(previous_remaining), Some(current_remaining)) = (previous_remaining, current_remaining)
+    if let (Some(previous_remaining), Some(current_remaining)) =
+        (previous_remaining, current_remaining)
     {
         let exhausted_now = current_remaining <= EXHAUSTED_REMAINING_PERCENT;
         let was_exhausted = previous_remaining <= EXHAUSTED_REMAINING_PERCENT;
@@ -592,15 +586,31 @@ mod tests {
 
     #[test]
     fn steady_state_detects_nothing() {
-        let previous = provider("a", "ok", vec![window("5h", 40.0, Some("2026-10-05T16:00:00Z"))]);
-        let current = provider("a", "ok", vec![window("5h", 42.0, Some("2026-10-05T16:00:00Z"))]);
+        let previous = provider(
+            "a",
+            "ok",
+            vec![window("5h", 40.0, Some("2026-10-05T16:00:00Z"))],
+        );
+        let current = provider(
+            "a",
+            "ok",
+            vec![window("5h", 42.0, Some("2026-10-05T16:00:00Z"))],
+        );
         assert!(detect_simple(&previous, &current).is_empty());
     }
 
     #[test]
     fn passed_boundary_with_later_reset_records_quota_reset() {
-        let previous = provider("a", "ok", vec![window("5h", 80.0, Some("2026-10-05T11:00:00Z"))]);
-        let current = provider("a", "ok", vec![window("5h", 5.0, Some("2026-10-05T16:00:00Z"))]);
+        let previous = provider(
+            "a",
+            "ok",
+            vec![window("5h", 80.0, Some("2026-10-05T11:00:00Z"))],
+        );
+        let current = provider(
+            "a",
+            "ok",
+            vec![window("5h", 5.0, Some("2026-10-05T16:00:00Z"))],
+        );
         let events = detect_simple(&previous, &current);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_type, NOTIFICATION_EVENT_QUOTA_RESET);
@@ -611,8 +621,16 @@ mod tests {
 
     #[test]
     fn reset_time_revision_without_rebound_records_nothing() {
-        let previous = provider("a", "ok", vec![window("5h", 40.0, Some("2026-10-05T16:00:00Z"))]);
-        let current = provider("a", "ok", vec![window("5h", 42.0, Some("2026-10-05T16:30:00Z"))]);
+        let previous = provider(
+            "a",
+            "ok",
+            vec![window("5h", 40.0, Some("2026-10-05T16:00:00Z"))],
+        );
+        let current = provider(
+            "a",
+            "ok",
+            vec![window("5h", 42.0, Some("2026-10-05T16:30:00Z"))],
+        );
         assert!(detect_simple(&previous, &current).is_empty());
     }
 
@@ -621,11 +639,22 @@ mod tests {
         // Same cycle (reset time unchanged, boundary still in the future), but
         // the accepted snapshot rebounded by more than the verification
         // threshold: quota came back without the window ending.
-        let previous = provider("a", "ok", vec![window("5h", 80.0, Some("2026-10-05T16:00:00Z"))]);
-        let current = provider("a", "ok", vec![window("5h", 5.0, Some("2026-10-05T16:00:00Z"))]);
+        let previous = provider(
+            "a",
+            "ok",
+            vec![window("5h", 80.0, Some("2026-10-05T16:00:00Z"))],
+        );
+        let current = provider(
+            "a",
+            "ok",
+            vec![window("5h", 5.0, Some("2026-10-05T16:00:00Z"))],
+        );
         let events = detect_simple(&previous, &current);
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].event_type, NOTIFICATION_EVENT_QUOTA_RECOVERED_UNEXPECTED);
+        assert_eq!(
+            events[0].event_type,
+            NOTIFICATION_EVENT_QUOTA_RECOVERED_UNEXPECTED
+        );
         assert_eq!(events[0].severity, SEVERITY_WARNING);
     }
 
@@ -634,8 +663,16 @@ mod tests {
         // The provider rolls the window before the boundary it previously
         // announced (e.g. an idle rolling window reporting used=0 with the
         // next boundary now+N): that is a reset, not an unexpected recovery.
-        let previous = provider("a", "ok", vec![window("weekly", 95.0, Some("2026-10-09T16:00:00Z"))]);
-        let current = provider("a", "ok", vec![window("weekly", 0.0, Some("2026-10-12T16:00:00Z"))]);
+        let previous = provider(
+            "a",
+            "ok",
+            vec![window("weekly", 95.0, Some("2026-10-09T16:00:00Z"))],
+        );
+        let current = provider(
+            "a",
+            "ok",
+            vec![window("weekly", 0.0, Some("2026-10-12T16:00:00Z"))],
+        );
         let events = detect_simple(&previous, &current);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_type, NOTIFICATION_EVENT_QUOTA_RESET);
@@ -650,8 +687,16 @@ mod tests {
         // The old boundary has passed and the quota came back, but the
         // provider has not moved its reset time yet: still a reset, not an
         // unexpected recovery.
-        let previous = provider("a", "ok", vec![window("5h", 80.0, Some("2026-10-05T11:00:00Z"))]);
-        let current = provider("a", "ok", vec![window("5h", 5.0, Some("2026-10-05T11:00:30Z"))]);
+        let previous = provider(
+            "a",
+            "ok",
+            vec![window("5h", 80.0, Some("2026-10-05T11:00:00Z"))],
+        );
+        let current = provider(
+            "a",
+            "ok",
+            vec![window("5h", 5.0, Some("2026-10-05T11:00:30Z"))],
+        );
         let events = detect_simple(&previous, &current);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_type, NOTIFICATION_EVENT_QUOTA_RESET);
@@ -662,8 +707,16 @@ mod tests {
         // The old boundary has passed but the provider has not rolled its
         // reset time yet and usage barely moved: no event until either the
         // reset time advances or the quota actually rebounds.
-        let previous = provider("a", "ok", vec![window("5h", 80.0, Some("2026-10-05T11:00:00Z"))]);
-        let current = provider("a", "ok", vec![window("5h", 82.0, Some("2026-10-05T11:00:30Z"))]);
+        let previous = provider(
+            "a",
+            "ok",
+            vec![window("5h", 80.0, Some("2026-10-05T11:00:00Z"))],
+        );
+        let current = provider(
+            "a",
+            "ok",
+            vec![window("5h", 82.0, Some("2026-10-05T11:00:30Z"))],
+        );
         assert!(detect_simple(&previous, &current).is_empty());
     }
 
@@ -672,8 +725,16 @@ mod tests {
         // A rolling window that never consumed anything is not a quota reset,
         // but the expiry time still moved to a new cycle: record it as a
         // low-severity time-change event instead of staying silent.
-        let previous = provider("a", "ok", vec![window("5h", 0.0, Some("2026-10-05T11:00:00Z"))]);
-        let current = provider("a", "ok", vec![window("5h", 0.0, Some("2026-10-05T16:00:00Z"))]);
+        let previous = provider(
+            "a",
+            "ok",
+            vec![window("5h", 0.0, Some("2026-10-05T11:00:00Z"))],
+        );
+        let current = provider(
+            "a",
+            "ok",
+            vec![window("5h", 0.0, Some("2026-10-05T16:00:00Z"))],
+        );
         let events = detect_simple(&previous, &current);
         assert_eq!(events.len(), 1);
         assert_eq!(
@@ -696,7 +757,11 @@ mod tests {
     fn vanished_reset_time_for_unused_window_records_reset_time_change() {
         // The vanished-boundary path classifies the same way: an unused
         // window rolling over is a time change, not a reset.
-        let previous = provider("a", "ok", vec![window("5h", 0.0, Some("2026-10-05T11:00:00Z"))]);
+        let previous = provider(
+            "a",
+            "ok",
+            vec![window("5h", 0.0, Some("2026-10-05T11:00:00Z"))],
+        );
         let current = provider("a", "ok", vec![window("5h", 0.0, None)]);
         let events = detect_simple(&previous, &current);
         assert_eq!(events.len(), 1);
@@ -711,7 +776,11 @@ mod tests {
         // Some providers report resetAt=null right after the boundary passes
         // and usage drops; the reset edge must not be lost while the field is
         // missing.
-        let previous = provider("a", "ok", vec![window("5h", 37.0, Some("2026-10-05T11:00:00Z"))]);
+        let previous = provider(
+            "a",
+            "ok",
+            vec![window("5h", 37.0, Some("2026-10-05T11:00:00Z"))],
+        );
         let current = provider("a", "ok", vec![window("5h", 0.0, None)]);
         let events = detect_simple(&previous, &current);
         assert_eq!(events.len(), 1);
@@ -725,7 +794,11 @@ mod tests {
     fn vanished_reset_time_with_unchanged_usage_records_nothing() {
         // A provider that merely stops reporting its reset time (data loss,
         // not a cycle roll) must not produce a reset event.
-        let previous = provider("a", "ok", vec![window("5h", 37.0, Some("2026-10-05T11:00:00Z"))]);
+        let previous = provider(
+            "a",
+            "ok",
+            vec![window("5h", 37.0, Some("2026-10-05T11:00:00Z"))],
+        );
         let current = provider("a", "ok", vec![window("5h", 37.0, None)]);
         assert!(detect_simple(&previous, &current).is_empty());
     }
@@ -736,14 +809,26 @@ mod tests {
         // the next reset time; that repopulation must not fire a second
         // event for the same cycle roll.
         let previous = provider("a", "ok", vec![window("5h", 0.0, None)]);
-        let current = provider("a", "ok", vec![window("5h", 1.0, Some("2026-10-05T16:00:00Z"))]);
+        let current = provider(
+            "a",
+            "ok",
+            vec![window("5h", 1.0, Some("2026-10-05T16:00:00Z"))],
+        );
         assert!(detect_simple(&previous, &current).is_empty());
     }
 
     #[test]
     fn exhausted_crossing_records_exhausted_without_low() {
-        let previous = provider("a", "ok", vec![window("weekly", 95.0, Some("2026-10-06T00:00:00Z"))]);
-        let current = provider("a", "ok", vec![window("weekly", 100.0, Some("2026-10-06T00:00:00Z"))]);
+        let previous = provider(
+            "a",
+            "ok",
+            vec![window("weekly", 95.0, Some("2026-10-06T00:00:00Z"))],
+        );
+        let current = provider(
+            "a",
+            "ok",
+            vec![window("weekly", 100.0, Some("2026-10-06T00:00:00Z"))],
+        );
         let events = detect_simple(&previous, &current);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_type, NOTIFICATION_EVENT_QUOTA_EXHAUSTED);
@@ -752,17 +837,32 @@ mod tests {
 
     #[test]
     fn threshold_crossing_records_low_quota() {
-        let previous = provider("a", "ok", vec![window("weekly", 70.0, Some("2026-10-06T00:00:00Z"))]);
-        let current = provider("a", "ok", vec![window("weekly", 85.0, Some("2026-10-06T00:00:00Z"))]);
+        let previous = provider(
+            "a",
+            "ok",
+            vec![window("weekly", 70.0, Some("2026-10-06T00:00:00Z"))],
+        );
+        let current = provider(
+            "a",
+            "ok",
+            vec![window("weekly", 85.0, Some("2026-10-06T00:00:00Z"))],
+        );
         let events = detect_simple(&previous, &current);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_type, NOTIFICATION_EVENT_QUOTA_LOW);
-        assert_eq!(events[0].details.as_ref().unwrap()["threshold"], serde_json::json!(20.0));
+        assert_eq!(
+            events[0].details.as_ref().unwrap()["threshold"],
+            serde_json::json!(20.0)
+        );
     }
 
     #[test]
     fn provider_failure_and_recovery_are_edge_triggered() {
-        let healthy = provider("a", "ok", vec![window("5h", 40.0, Some("2026-10-05T16:00:00Z"))]);
+        let healthy = provider(
+            "a",
+            "ok",
+            vec![window("5h", 40.0, Some("2026-10-05T16:00:00Z"))],
+        );
 
         let mut failing = healthy.clone();
         failing.status = "error".to_string();
@@ -780,14 +880,20 @@ mod tests {
         let first = detect_simple(&healthy, &failing);
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].event_type, NOTIFICATION_EVENT_PROVIDER_ERROR);
-        assert_eq!(first[0].details.as_ref().unwrap()["error"], serde_json::json!("Remote provider timed out"));
+        assert_eq!(
+            first[0].details.as_ref().unwrap()["error"],
+            serde_json::json!("Remote provider timed out")
+        );
 
         // Still failing on the next refresh: no repeat event.
         assert!(detect_simple(&failing, &failing).is_empty());
 
         let recovered = detect_simple(&failing, &healthy);
         assert_eq!(recovered.len(), 1);
-        assert_eq!(recovered[0].event_type, NOTIFICATION_EVENT_PROVIDER_RECOVERED);
+        assert_eq!(
+            recovered[0].event_type,
+            NOTIFICATION_EVENT_PROVIDER_RECOVERED
+        );
     }
 
     #[test]
@@ -804,7 +910,10 @@ mod tests {
 
         let recorded = append_events(
             &path,
-            vec![pending_app_started(false), pending_app_update_applied("1.6.0")],
+            vec![
+                pending_app_started(false),
+                pending_app_update_applied("1.6.0"),
+            ],
         )
         .expect("append");
         assert_eq!(recorded.len(), 2);
@@ -838,8 +947,8 @@ mod tests {
 
         append_events(&app_data_path, vec![pending_app_started(false)]).expect("append appdata");
 
-        let recorded =
-            append_events(&portable_path, vec![pending_app_started(true)]).expect("append portable");
+        let recorded = append_events(&portable_path, vec![pending_app_started(true)])
+            .expect("append portable");
         assert_eq!(recorded[0].id, 1, "ids restart for the new location");
         assert_eq!(read_events(&portable_path).expect("read portable").len(), 1);
         assert_eq!(
@@ -850,14 +959,19 @@ mod tests {
 
         // Clearing one location leaves the other's file untouched.
         clear_events(&app_data_path).expect("clear appdata");
-        assert!(read_events(&app_data_path).expect("read cleared").is_empty());
+        assert!(read_events(&app_data_path)
+            .expect("read cleared")
+            .is_empty());
         assert_eq!(read_events(&portable_path).expect("read portable").len(), 1);
 
         // The cleared location's id sequence continues (its file held
         // next_id 2 before the clear) instead of restarting from 1.
-        let resumed =
-            append_events(&app_data_path, vec![pending_app_started(false)]).expect("append after clear");
-        assert_eq!(resumed[0].id, 2, "ids continue the cleared location's sequence");
+        let resumed = append_events(&app_data_path, vec![pending_app_started(false)])
+            .expect("append after clear");
+        assert_eq!(
+            resumed[0].id, 2,
+            "ids continue the cleared location's sequence"
+        );
     }
 
     #[test]
@@ -888,7 +1002,11 @@ mod tests {
 
         let events = read_events(&path).expect("read");
         assert_eq!(events.len(), EVENT_HISTORY_LIMIT);
-        assert_eq!(events[0].id, (EVENT_HISTORY_LIMIT + 5) as u64, "newest kept");
+        assert_eq!(
+            events[0].id,
+            (EVENT_HISTORY_LIMIT + 5) as u64,
+            "newest kept"
+        );
         assert_eq!(events[events.len() - 1].id, 6, "oldest pruned");
     }
 
@@ -897,11 +1015,7 @@ mod tests {
         let _guard = isolate_history();
         let temp = tempfile::tempdir().expect("temp dir");
         let path = temp.path().join("config.json");
-        fs::write(
-            history_path_for_config_path(&path),
-            "{ not json",
-        )
-        .expect("write corrupt file");
+        fs::write(history_path_for_config_path(&path), "{ not json").expect("write corrupt file");
 
         assert!(read_events(&path).expect("read").is_empty());
         let recorded = append_events(&path, vec![pending_app_started(true)]).expect("append");
@@ -924,7 +1038,10 @@ mod tests {
 
         let value = serde_json::to_value(&event).expect("serialize");
         assert_eq!(value["eventType"], serde_json::json!("quota-reset"));
-        assert_eq!(value["occurredAt"], serde_json::json!("2026-10-05T12:00:00Z"));
+        assert_eq!(
+            value["occurredAt"],
+            serde_json::json!("2026-10-05T12:00:00Z")
+        );
         assert_eq!(value["windowLabel"], serde_json::json!("5h window"));
         assert!(value.get("event_type").is_none());
     }

@@ -10,8 +10,8 @@ use tauri::AppHandle;
 
 use crate::{
     config::{
-        config_path_for_app, load_or_create_config, resolve_secret_value,
-        ProviderConfig, ProviderSetupState,
+        config_path_for_app, load_or_create_config, resolve_secret_value, ProviderConfig,
+        ProviderSetupState,
     },
     managed_secret_store::ManagedSecretStore,
     provider_auth::{self, AuthSpec, LocalizedText, MethodKind, SessionState},
@@ -722,8 +722,10 @@ fn save_provider_setup_under_locks(
 
         // Manifest load is local I/O; safe (and required) inside the
         // transaction so the descriptor always matches the committed config.
-        let provider_dir =
-            crate::remote_provider_commands::cached_provider_dir(config_path, &config.providers[index])?;
+        let provider_dir = crate::remote_provider_commands::cached_provider_dir(
+            config_path,
+            &config.providers[index],
+        )?;
         let manifest = crate::remote_provider::load_cached_manifest(&provider_dir)
             .map_err(|error| error.to_string())?;
 
@@ -924,10 +926,11 @@ pub async fn save_provider_setup(
 ) -> Result<ProviderSetupDescriptor, String> {
     let path = config_path_for_app(&app)?;
     let setup_path = path.clone();
-    let descriptor =
-        tauri::async_runtime::spawn_blocking(move || save_provider_setup_to_path(&setup_path, request))
-            .await
-            .map_err(|error| error.to_string())??;
+    let descriptor = tauri::async_runtime::spawn_blocking(move || {
+        save_provider_setup_to_path(&setup_path, request)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     crate::refresh_scheduler::signal_config_changed();
     // Credentials/env bindings may have changed: drop stale rows now.
     crate::refresh_runtime::config_changed(&path);
@@ -1215,12 +1218,18 @@ mod tests {
             Some("Confirm the code on the Acme page.")
         );
         assert_eq!(
-            auth.methods[0].localized.get("zh-CN").and_then(|text| text.label.as_deref()),
+            auth.methods[0]
+                .localized
+                .get("zh-CN")
+                .and_then(|text| text.label.as_deref()),
             Some("登录")
         );
         // The device-code hint's override reaches the session method.
         assert_eq!(
-            auth.methods[0].localized.get("zh-CN").and_then(|text| text.hint.as_deref()),
+            auth.methods[0]
+                .localized
+                .get("zh-CN")
+                .and_then(|text| text.hint.as_deref()),
             Some("在 Acme 页面确认代码。")
         );
         // `~/.acme/auth.json` does not exist on the machine running the tests.
@@ -1266,15 +1275,19 @@ mod tests {
     fn methods_are_not_offered_without_their_select_parameter() {
         let temp = tempfile::tempdir().expect("temp dir");
         let manifest = auth_manifest("ACME_OTHER_SELECT");
-        assert!(auth_setup(temp.path(), "instance", &manifest, &auth_fields(false))
-            .expect("auth setup")
-            .is_none());
+        assert!(
+            auth_setup(temp.path(), "instance", &manifest, &auth_fields(false))
+                .expect("auth setup")
+                .is_none()
+        );
 
         let mut plain = auth_manifest("ACME_CREDENTIAL_SOURCE");
         plain.auth = None;
-        assert!(auth_setup(temp.path(), "instance", &plain, &auth_fields(false))
-            .expect("auth setup")
-            .is_none());
+        assert!(
+            auth_setup(temp.path(), "instance", &plain, &auth_fields(false))
+                .expect("auth setup")
+                .is_none()
+        );
     }
 
     fn setup_provider(temp: &tempfile::TempDir, with_required_secret: bool) -> ProviderConfig {
@@ -1478,14 +1491,19 @@ mod tests {
     fn multiple_secrets_are_saved_replaced_and_cleared_independently() {
         let temp = tempfile::tempdir().expect("temp dir");
         let provider = setup_provider(&temp, true);
-        let manifest_path = temp.path().join("providers/remote/setup-provider/provider.json");
-        let mut manifest: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(&manifest_path).expect("manifest"),
-        ).expect("parse manifest");
-        manifest["parameters"].as_array_mut().unwrap().push(serde_json::json!({
-            "name": "SECOND_KEY", "kind": "secret", "required": false,
-            "defaultValue": "${secret:UNUSED_DEFAULT}"
-        }));
+        let manifest_path = temp
+            .path()
+            .join("providers/remote/setup-provider/provider.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&manifest_path).expect("manifest"))
+                .expect("parse manifest");
+        manifest["parameters"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "name": "SECOND_KEY", "kind": "secret", "required": false,
+                "defaultValue": "${secret:UNUSED_DEFAULT}"
+            }));
         std::fs::write(&manifest_path, manifest.to_string()).expect("write manifest");
         let path = config_path_with_provider(&temp, provider);
         let request = |secret_updates| SaveProviderSetupRequest {
@@ -1495,15 +1513,23 @@ mod tests {
             secret_updates,
         };
         let store = ManagedSecretStore::new(temp.path(), SecretStorageMode::Plaintext);
-        save_provider_setup_to_path(&path, request(HashMap::from([
-            ("API_KEY".to_string(), Some("first-value".to_string())),
-            ("SECOND_KEY".to_string(), Some("second-value".to_string())),
-        ]))).expect("save both keys");
+        save_provider_setup_to_path(
+            &path,
+            request(HashMap::from([
+                ("API_KEY".to_string(), Some("first-value".to_string())),
+                ("SECOND_KEY".to_string(), Some("second-value".to_string())),
+            ])),
+        )
+        .expect("save both keys");
         for (name, expected) in [("API_KEY", "first-value"), ("SECOND_KEY", "second-value")] {
             assert_eq!(
                 crate::provider_secret_commands::reveal_managed_secret_for_path(
-                    &path, "setup-provider", name,
-                ).expect("reveal key").value,
+                    &path,
+                    "setup-provider",
+                    name,
+                )
+                .expect("reveal key")
+                .value,
                 expected,
             );
         }
@@ -1516,18 +1542,49 @@ mod tests {
             ("API_KEY".to_string(), Some("discard-first".to_string())),
             ("SECOND_KEY".to_string(), Some("discard-second".to_string())),
         ]));
-        invalid.values.insert("RETRIES".to_string(), serde_json::json!("invalid-number"));
+        invalid
+            .values
+            .insert("RETRIES".to_string(), serde_json::json!("invalid-number"));
         assert!(save_provider_setup_to_path(&path, invalid).is_err());
-        assert_eq!(store.read_effective_value("setup-provider", "API_KEY").unwrap().as_deref(), Some("first-value"));
-        assert_eq!(store.read_effective_value("setup-provider", "SECOND_KEY").unwrap().as_deref(), Some("second-value"));
+        assert_eq!(
+            store
+                .read_effective_value("setup-provider", "API_KEY")
+                .unwrap()
+                .as_deref(),
+            Some("first-value")
+        );
+        assert_eq!(
+            store
+                .read_effective_value("setup-provider", "SECOND_KEY")
+                .unwrap()
+                .as_deref(),
+            Some("second-value")
+        );
 
-        let descriptor = save_provider_setup_to_path(&path, request(HashMap::from([
-            ("API_KEY".to_string(), Some("replacement".to_string())),
-            ("SECOND_KEY".to_string(), None),
-        ]))).expect("replace first and clear second");
-        assert_eq!(store.read_effective_value("setup-provider", "API_KEY").unwrap().as_deref(), Some("replacement"));
+        let descriptor = save_provider_setup_to_path(
+            &path,
+            request(HashMap::from([
+                ("API_KEY".to_string(), Some("replacement".to_string())),
+                ("SECOND_KEY".to_string(), None),
+            ])),
+        )
+        .expect("replace first and clear second");
+        assert_eq!(
+            store
+                .read_effective_value("setup-provider", "API_KEY")
+                .unwrap()
+                .as_deref(),
+            Some("replacement")
+        );
         assert!(!store.exists("setup-provider", "SECOND_KEY").unwrap());
-        assert!(!descriptor.fields.iter().find(|field| field.name == "SECOND_KEY").unwrap().configured);
+        assert!(
+            !descriptor
+                .fields
+                .iter()
+                .find(|field| field.name == "SECOND_KEY")
+                .unwrap()
+                .configured
+        );
 
         // A secret default alone never creates a binding, even after another save.
         save_provider_setup_to_path(&path, request(HashMap::new())).expect("keep keys");
@@ -1803,10 +1860,7 @@ mod tests {
             } => {
                 assert!(!enabled, "materializing a default must disable");
                 assert_eq!(setup_state, ProviderSetupState::Unverified);
-                assert_eq!(
-                    env_vars.get("REGION").map(String::as_str),
-                    Some("CN")
-                );
+                assert_eq!(env_vars.get("REGION").map(String::as_str), Some("CN"));
             }
         }
     }

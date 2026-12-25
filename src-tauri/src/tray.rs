@@ -8,8 +8,7 @@ use tauri::{
 use tauri_runtime::ResizeDirection;
 
 use crate::{
-    app_info,
-    app_restart,
+    app_info, app_restart,
     config::{self, AppLanguage, TrayPopupSize},
     external_links,
     logger::{LogLevel, LogSink},
@@ -198,10 +197,7 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let restart = MenuItem::with_id(app, RESTART_ID, labels.restart, true, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT_ID, labels.quit, true, None::<&str>)?;
 
-    Menu::with_items(
-        app,
-        &[&show, &version, &open_app_folder, &restart, &quit],
-    )
+    Menu::with_items(app, &[&show, &version, &open_app_folder, &restart, &quit])
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -950,7 +946,10 @@ pub fn hide_main_window(app: AppHandle) -> Result<(), String> {
     log_tray_popup_event(
         &app,
         LogLevel::Info,
-        &format!("main window hide requested by renderer ok={}", result.is_ok()),
+        &format!(
+            "main window hide requested by renderer ok={}",
+            result.is_ok()
+        ),
     );
     result
 }

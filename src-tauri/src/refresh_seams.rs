@@ -220,7 +220,12 @@ pub trait RefreshStore: Send {
     /// The instance's last accepted group (same generation only).
     fn previous_group(&self, instance_id: &str) -> Vec<ProviderSnapshot>;
     /// Updates phase/flight for the UI; returns false for unknown instances.
-    fn set_phase(&mut self, instance_id: &str, phase: InstancePhase, flight_id: Option<u64>) -> bool;
+    fn set_phase(
+        &mut self,
+        instance_id: &str,
+        phase: InstancePhase,
+        flight_id: Option<u64>,
+    ) -> bool;
     /// Validates the flight against `config` (existence, enabled, unchanged
     /// generation), merges the group per §2 and assigns the next revision on
     /// success. Updates `lastAttemptAt`/`lastSuccessAt`/`outcome`/`stale`.

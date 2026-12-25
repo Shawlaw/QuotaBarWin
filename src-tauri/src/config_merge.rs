@@ -878,9 +878,10 @@ fn merge_provider(
         {
             current_install_source.clone()
         } else {
-            notes
-                .warnings
-                .push(format!("{} 由其他操作更新，已保留最新值", path("installSource")));
+            notes.warnings.push(format!(
+                "{} 由其他操作更新，已保留最新值",
+                path("installSource")
+            ));
             current_install_source.clone()
         },
     };

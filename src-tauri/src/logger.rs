@@ -300,14 +300,18 @@ mod tests {
             );
         }
         for line in rotated.lines().chain(current.lines()) {
-            serde_json::from_str::<serde_json::Value>(line)
-                .unwrap_or_else(|error| panic!("intact JSON line (no torn write): {error}: {line}"));
+            serde_json::from_str::<serde_json::Value>(line).unwrap_or_else(|error| {
+                panic!("intact JSON line (no torn write): {error}: {line}")
+            });
         }
 
         let entry = |line: &str| serde_json::from_str::<serde_json::Value>(line).expect("entry");
         let mut seen = std::collections::HashSet::new();
         for line in rotated.lines().chain(current.lines()) {
-            let message = entry(line)["message"].as_str().expect("message").to_string();
+            let message = entry(line)["message"]
+                .as_str()
+                .expect("message")
+                .to_string();
             assert!(seen.insert(message.clone()), "line landed twice: {message}");
         }
         assert_eq!(seen.len(), THREADS * LINES, "no line is lost");

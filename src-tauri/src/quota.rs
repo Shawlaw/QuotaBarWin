@@ -332,8 +332,8 @@ console.log(JSON.stringify({{status:"ok",updatedAt:null,windows:[{{id:"weekly",l
 
         build_app_snapshot_from_config_path(&path).expect("snapshot");
 
-        let log_contents = std::fs::read_to_string(temp.path().join("quotabarwin.log"))
-            .expect("read log");
+        let log_contents =
+            std::fs::read_to_string(temp.path().join("quotabarwin.log")).expect("read log");
         assert!(!log_contents.contains("\"target\":\"quota_data\""));
     }
 
@@ -349,8 +349,8 @@ console.log(JSON.stringify({{status:"ok",updatedAt:null,windows:[{{id:"weekly",l
 
         build_app_snapshot_from_config_path(&path).expect("snapshot");
 
-        let log_contents = std::fs::read_to_string(temp.path().join("quotabarwin.log"))
-            .expect("read log");
+        let log_contents =
+            std::fs::read_to_string(temp.path().join("quotabarwin.log")).expect("read log");
         assert!(log_contents.contains("\"target\":\"quota_data\""));
         assert!(log_contents.contains("providerId=\\\"remote-a\\\""));
         assert!(log_contents.contains("windowId=\\\"weekly\\\""));
@@ -583,8 +583,7 @@ console.log(JSON.stringify({{status:"ok",updatedAt:null,windows:[{{id:"weekly",l
         assert_eq!(refreshed.providers[0].status, "stale");
         assert_eq!(refreshed.providers[0].windows[0].used_percent, Some(20.0));
         assert_eq!(
-            refreshed.providers[0].updated_at,
-            initial.providers[0].updated_at,
+            refreshed.providers[0].updated_at, initial.providers[0].updated_at,
             "the original data time is preserved"
         );
         assert!(refreshed.providers[0].error.is_some());
@@ -761,7 +760,8 @@ console.log(JSON.stringify({
         save_config(&path, &_config);
 
         let refresh_path = path.clone();
-        let refresh = std::thread::spawn(move || build_app_snapshot_from_config_path(&refresh_path));
+        let refresh =
+            std::thread::spawn(move || build_app_snapshot_from_config_path(&refresh_path));
 
         assert!(
             wait_for_file(
@@ -794,16 +794,14 @@ console.log(JSON.stringify({
         let view = refresh_runtime::read_view(&path).expect("view");
         assert_eq!(view.instance_phase("slow-a"), InstancePhase::Running);
         assert_eq!(
-            view.rounds[0].terminal,
-            1,
+            view.rounds[0].terminal, 1,
             "fast provider counted terminal before the slow one released"
         );
         assert_eq!(view.rounds[0].total, 2);
         assert!(view.snapshot.as_ref().is_some_and(|snapshot| {
-            snapshot
-                .providers
-                .iter()
-                .any(|provider| provider.id == "fast-b" && provider.windows[0].used_percent == Some(65.0))
+            snapshot.providers.iter().any(|provider| {
+                provider.id == "fast-b" && provider.windows[0].used_percent == Some(65.0)
+            })
         }));
 
         std::fs::write(provider_file(&temp, "slow-a", "release.txt"), "go").expect("release slow");
@@ -812,7 +810,10 @@ console.log(JSON.stringify({
         assert_eq!(snapshot.providers.len(), 2);
         assert_eq!(snapshot.providers[0].id, "slow-a");
         assert_eq!(snapshot.providers[1].id, "fast-b");
-        assert!(fast_started, "fast provider must start while the slow provider is held");
+        assert!(
+            fast_started,
+            "fast provider must start while the slow provider is held"
+        );
         assert!(
             fast_value_visible,
             "fast provider row must be visible before the slow provider releases"
@@ -829,18 +830,16 @@ console.log(JSON.stringify({
         save_config(&path, &config);
 
         let refresh_path = path.clone();
-        let refresh = std::thread::spawn(move || build_app_snapshot_from_config_path(&refresh_path));
+        let refresh =
+            std::thread::spawn(move || build_app_snapshot_from_config_path(&refresh_path));
         assert!(wait_for_file(
             provider_file(&temp, "slow-a", "started.txt"),
             Duration::from_secs(10)
         ));
 
         let started = Instant::now();
-        let view = refresh_runtime::request(
-            &path,
-            refresh_runtime::RefreshRequestPayload::All,
-        )
-        .expect("view");
+        let view = refresh_runtime::request(&path, refresh_runtime::RefreshRequestPayload::All)
+            .expect("view");
         assert!(
             started.elapsed() < Duration::from_secs(2),
             "request_refresh must not wait for the held slow provider"
@@ -901,7 +900,13 @@ console.log(JSON.stringify({status:"ok",updatedAt:null,windows:[{id:"weekly",lab
 
         build_app_snapshot_from_config_path(&path).expect("initial snapshot");
         let before = refresh_runtime::read_view(&path).expect("view");
-        assert_eq!(before.snapshot.as_ref().map(|s| s.providers[0].windows[0].used_percent), Some(Some(29.0)));
+        assert_eq!(
+            before
+                .snapshot
+                .as_ref()
+                .map(|s| s.providers[0].windows[0].used_percent),
+            Some(Some(29.0))
+        );
 
         refresh_runtime::credentials_changed(&path, "remote-a");
 
@@ -911,8 +916,14 @@ console.log(JSON.stringify({status:"ok",updatedAt:null,windows:[{id:"weekly",lab
         let mut settled = None;
         while Instant::now() < deadline {
             let view = refresh_runtime::read_view(&path).expect("view");
-            let instance = view.instances.iter().find(|i| i.instance_id == "remote-a").expect("instance");
-            if instance.generation == 2 && instance.outcome == Some(crate::refresh_types::TerminalOutcome::Accepted) {
+            let instance = view
+                .instances
+                .iter()
+                .find(|i| i.instance_id == "remote-a")
+                .expect("instance");
+            if instance.generation == 2
+                && instance.outcome == Some(crate::refresh_types::TerminalOutcome::Accepted)
+            {
                 settled = Some(view);
                 break;
             }
@@ -920,11 +931,18 @@ console.log(JSON.stringify({status:"ok",updatedAt:null,windows:[{id:"weekly",lab
         }
         let settled = settled.expect("generation 2 accepted without a scheduler tick");
         assert_eq!(
-            settled.snapshot.as_ref().map(|s| s.providers[0].windows[0].used_percent),
+            settled
+                .snapshot
+                .as_ref()
+                .map(|s| s.providers[0].windows[0].used_percent),
             Some(Some(30.0))
         );
         let starts = std::fs::read_to_string(provider_file(&temp, "remote-a", "started.txt"))
             .expect("started file");
-        assert_eq!(starts.trim().split('\n').count(), 2, "exactly one run per generation");
+        assert_eq!(
+            starts.trim().split('\n').count(),
+            2,
+            "exactly one run per generation"
+        );
     }
 }

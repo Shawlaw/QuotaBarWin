@@ -28,8 +28,9 @@ pub fn is_encrypted_payload(bytes: &[u8]) -> bool {
 /// contain the plaintext value.
 pub fn encrypt_managed_secret(value: &str, reference: &str) -> Result<Vec<u8>, String> {
     let entropy = entropy_bytes(reference);
-    let blob = crypt_data(true, value.as_bytes(), &entropy)
-        .map_err(|error| format!("Unable to encrypt managed Provider secret {reference}: {error}"))?;
+    let blob = crypt_data(true, value.as_bytes(), &entropy).map_err(|error| {
+        format!("Unable to encrypt managed Provider secret {reference}: {error}")
+    })?;
     let mut payload = ENCRYPTED_PAYLOAD_PREFIX.to_vec();
     payload.extend_from_slice(&blob);
     Ok(payload)
@@ -175,8 +176,7 @@ mod tests {
 
     #[test]
     fn empty_payload_is_rejected_without_calling_dpapi() {
-        let error =
-            decrypt_managed_secret(b"QBWSEC1", REFERENCE).expect_err("empty blob");
+        let error = decrypt_managed_secret(b"QBWSEC1", REFERENCE).expect_err("empty blob");
         assert!(error.contains("Unable to decrypt"));
     }
 }

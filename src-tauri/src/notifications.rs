@@ -135,9 +135,7 @@ pub fn event_provider_notifies(
 /// itself inlines the same predicate (it also needs each endpoint index),
 /// so this lives as the tested contract of that filter.
 #[cfg_attr(not(test), allow(dead_code))]
-pub fn enabled_webhook_endpoints(
-    settings: &NotificationSettings,
-) -> Vec<&WebhookEndpointSettings> {
+pub fn enabled_webhook_endpoints(settings: &NotificationSettings) -> Vec<&WebhookEndpointSettings> {
     settings
         .webhooks
         .iter()
@@ -237,21 +235,28 @@ fn log_notification_failure(config_path: &Path, channel: &str, detail: &str) {
 /// Renders a user-configured webhook body template for one event. Unknown
 /// placeholders are left untouched so templates stay predictable; values are
 /// event data only (no secret resolution happens in the body).
-pub fn render_webhook_template(template: &str, event: &QuotaEvent, language: &AppLanguage) -> String {
+pub fn render_webhook_template(
+    template: &str,
+    event: &QuotaEvent,
+    language: &AppLanguage,
+) -> String {
     template
         .replace("{{message}}", &describe_event(language, event))
         .replace("{{eventType}}", &event.event_type)
         .replace("{{severity}}", &event.severity)
         .replace("{{providerId}}", event.provider_id.as_deref().unwrap_or(""))
-        .replace("{{providerName}}", event.provider_name.as_deref().unwrap_or(""))
+        .replace(
+            "{{providerName}}",
+            event.provider_name.as_deref().unwrap_or(""),
+        )
         .replace("{{windowId}}", event.window_id.as_deref().unwrap_or(""))
-        .replace("{{windowLabel}}", event.window_label.as_deref().unwrap_or(""))
+        .replace(
+            "{{windowLabel}}",
+            event.window_label.as_deref().unwrap_or(""),
+        )
         .replace("{{occurredAt}}", &event.occurred_at)
         .replace("{{app}}", "QuotaBarWin")
-        .replace(
-            "{{appVersion}}",
-            &crate::app_info::app_display_version(),
-        )
+        .replace("{{appVersion}}", &crate::app_info::app_display_version())
         .replace(
             "{{eventJson}}",
             &serde_json::to_string(event).unwrap_or_else(|_| "{}".to_string()),
@@ -278,7 +283,9 @@ pub fn send_webhook(
         Err(error) => return ChannelOutcome::failed(crate::redact::redact_sensitive(&error)),
     };
     if !(resolved_url.starts_with("http://") || resolved_url.starts_with("https://")) {
-        return ChannelOutcome::failed("webhook URL must start with http:// or https://".to_string());
+        return ChannelOutcome::failed(
+            "webhook URL must start with http:// or https://".to_string(),
+        );
     }
 
     let timeout_seconds = endpoint
@@ -348,9 +355,10 @@ pub fn send_webhook(
                         delivered += 1;
                         last_status_code = Some(response.status().as_u16());
                     }
-                    Ok(response) => {
-                        failures.push(format!("webhook returned HTTP {}", response.status().as_u16()))
-                    }
+                    Ok(response) => failures.push(format!(
+                        "webhook returned HTTP {}",
+                        response.status().as_u16()
+                    )),
                     Err(error) => {
                         failures.push(crate::redact::redact_sensitive(&error.to_string()))
                     }
@@ -401,7 +409,11 @@ fn detail_string(details: &serde_json::Value, key: &str) -> Option<String> {
 fn format_local_time(rfc3339: &str) -> Option<String> {
     chrono::DateTime::parse_from_rfc3339(rfc3339)
         .ok()
-        .map(|time| time.with_timezone(&chrono::Local).format("%m-%d %H:%M").to_string())
+        .map(|time| {
+            time.with_timezone(&chrono::Local)
+                .format("%m-%d %H:%M")
+                .to_string()
+        })
 }
 
 fn local_event_time_suffix(event: &QuotaEvent) -> String {
@@ -435,9 +447,15 @@ fn describe_event_text(language: &AppLanguage, event: &QuotaEvent) -> String {
         NOTIFICATION_EVENT_QUOTA_RESET => {
             if let Some(remaining) = detail_number(&details, "remainingPercent") {
                 if chinese {
-                    format!("{subject} 额度已重置（剩余 {}%）", format_percent(remaining))
+                    format!(
+                        "{subject} 额度已重置（剩余 {}%）",
+                        format_percent(remaining)
+                    )
                 } else {
-                    format!("{subject} quota reset ({remaining}% remaining)", remaining = format_percent(remaining))
+                    format!(
+                        "{subject} quota reset ({remaining}% remaining)",
+                        remaining = format_percent(remaining)
+                    )
                 }
             } else if chinese {
                 format!("{subject} 额度已重置")
@@ -569,10 +587,7 @@ fn toast_secondary_line(event_count: usize, language: &AppLanguage) -> Option<St
 // handling, WinRT send) lives in the desktop-notify crate. Multiple events
 // fold into one toast: the first line is the first event, the second line
 // reports how many more events followed.
-pub fn show_toast_batch(
-    language: &AppLanguage,
-    events: &[QuotaEvent],
-) -> Result<(), String> {
+pub fn show_toast_batch(language: &AppLanguage, events: &[QuotaEvent]) -> Result<(), String> {
     if events.is_empty() {
         return Ok(());
     }
@@ -614,7 +629,13 @@ pub async fn send_test_notification(
         for (index, endpoint) in settings.webhooks.iter().enumerate() {
             let label = webhook_endpoint_label(endpoint, index);
             let outcome = if endpoint.enabled {
-                send_webhook(&path, endpoint, global_proxy.as_ref(), &language, &[event.clone()])
+                send_webhook(
+                    &path,
+                    endpoint,
+                    global_proxy.as_ref(),
+                    &language,
+                    &[event.clone()],
+                )
             } else {
                 ChannelOutcome::skipped("webhook endpoint is disabled")
             };
@@ -654,9 +675,7 @@ pub fn should_remove_toast_registration(
 mod tests {
     use super::*;
     use crate::config::{default_notification_settings, DEFAULT_WEBHOOK_TIMEOUT_SECONDS};
-    use crate::quota_events::{
-        pending_app_started, pending_app_update_applied, SEVERITY_POSITIVE,
-    };
+    use crate::quota_events::{pending_app_started, pending_app_update_applied, SEVERITY_POSITIVE};
 
     fn endpoint(url: &str) -> WebhookEndpointSettings {
         WebhookEndpointSettings {
@@ -691,9 +710,15 @@ mod tests {
     #[test]
     fn event_filter_follows_the_configured_list() {
         let mut settings = default_notification_settings();
-        assert!(event_matches_filter(&settings, NOTIFICATION_EVENT_QUOTA_RESET));
+        assert!(event_matches_filter(
+            &settings,
+            NOTIFICATION_EVENT_QUOTA_RESET
+        ));
         settings.events = Vec::new();
-        assert!(!event_matches_filter(&settings, NOTIFICATION_EVENT_QUOTA_RESET));
+        assert!(!event_matches_filter(
+            &settings,
+            NOTIFICATION_EVENT_QUOTA_RESET
+        ));
     }
 
     #[test]
@@ -712,7 +737,10 @@ mod tests {
         let mut app_event = recorded_event(NOTIFICATION_EVENT_APP_STARTED);
         app_event.provider_id = None;
         assert!(event_provider_notifies(&app_event, &muted));
-        assert!(event_provider_notifies(&app_event, &std::collections::HashSet::new()));
+        assert!(event_provider_notifies(
+            &app_event,
+            &std::collections::HashSet::new()
+        ));
     }
 
     #[test]
@@ -764,7 +792,10 @@ mod tests {
         disabled.toast_enabled = false;
 
         assert!(should_remove_toast_registration(Some(&enabled), &disabled));
-        assert!(!should_remove_toast_registration(Some(&disabled), &disabled));
+        assert!(!should_remove_toast_registration(
+            Some(&disabled),
+            &disabled
+        ));
         assert!(!should_remove_toast_registration(Some(&enabled), &enabled));
         assert!(!should_remove_toast_registration(Some(&disabled), &enabled));
         // Configs saved before the notifications field existed count as
@@ -797,7 +828,11 @@ mod tests {
         let mut parts = time_suffix.split(' ');
         let date = parts.next().unwrap_or_default();
         let time = parts.next().unwrap_or_default();
-        assert_eq!(date.split('-').count(), 2, "date part looks like MM-DD: {date}");
+        assert_eq!(
+            date.split('-').count(),
+            2,
+            "date part looks like MM-DD: {date}"
+        );
         assert_eq!(time.len(), 5, "time part looks like HH:MM: {time}");
         let time_digits: String = time.chars().filter(|c| *c != ':').collect();
         assert!(time_digits.chars().all(|c| c.is_ascii_digit()));
@@ -817,7 +852,10 @@ mod tests {
         assert!(chinese.contains("额度到期时间变更（下次 "), "zh: {chinese}");
 
         let english = describe_event(&AppLanguage::En, &event);
-        assert!(english.contains("quota expiry time changed (next "), "en: {english}");
+        assert!(
+            english.contains("quota expiry time changed (next "),
+            "en: {english}"
+        );
 
         // Without a parseable next reset time the text still describes the
         // change; the vanished-boundary variant records resetAt as null.
@@ -839,7 +877,10 @@ mod tests {
         assert!(rendered.contains("Remote A"));
         assert!(rendered.contains("5h window"));
         assert!(rendered.contains("2026-10-05T12:00:00Z"));
-        assert!(rendered.contains("{{unknown}}"), "unknown placeholders stay untouched");
+        assert!(
+            rendered.contains("{{unknown}}"),
+            "unknown placeholders stay untouched"
+        );
     }
 
     #[test]
@@ -859,7 +900,8 @@ mod tests {
                     .iter()
                     .find(|header| header.field.equiv("Content-Type"))
                     .map(|header| header.value.as_str().to_string());
-                let _ = request.respond(tiny_http::Response::from_string("ok").with_status_code(200));
+                let _ =
+                    request.respond(tiny_http::Response::from_string("ok").with_status_code(200));
                 received.push((body, content_type));
             }
             received
@@ -963,11 +1005,23 @@ mod tests {
     fn webhook_skips_without_url_and_rejects_non_http_schemes() {
         let temp = tempfile::tempdir().expect("temp dir");
         let path = temp.path().join("config.json");
-        let outcome = send_webhook(&path, &endpoint(""), None, &AppLanguage::En, &[recorded_event(NOTIFICATION_EVENT_QUOTA_RESET)]);
+        let outcome = send_webhook(
+            &path,
+            &endpoint(""),
+            None,
+            &AppLanguage::En,
+            &[recorded_event(NOTIFICATION_EVENT_QUOTA_RESET)],
+        );
         assert_eq!(outcome.status, "skipped");
 
         let endpoint = endpoint("ftp://example.com/hook");
-        let outcome = send_webhook(&path, &endpoint, None, &AppLanguage::En, &[recorded_event(NOTIFICATION_EVENT_QUOTA_RESET)]);
+        let outcome = send_webhook(
+            &path,
+            &endpoint,
+            None,
+            &AppLanguage::En,
+            &[recorded_event(NOTIFICATION_EVENT_QUOTA_RESET)],
+        );
         assert_eq!(outcome.status, "failed");
         assert!(outcome.detail.unwrap().contains("http"));
     }
@@ -1004,8 +1058,14 @@ mod tests {
         let payload: serde_json::Value = serde_json::from_str(&body).expect("payload json");
         assert_eq!(payload["app"], serde_json::json!("QuotaBarWin"));
         assert_eq!(payload["schemaVersion"], serde_json::json!(1));
-        assert_eq!(payload["events"][0]["eventType"], serde_json::json!("quota-reset"));
-        assert_eq!(payload["events"][0]["providerName"], serde_json::json!("Remote A"));
+        assert_eq!(
+            payload["events"][0]["eventType"],
+            serde_json::json!("quota-reset")
+        );
+        assert_eq!(
+            payload["events"][0]["providerName"],
+            serde_json::json!("Remote A")
+        );
     }
 
     #[test]
@@ -1027,7 +1087,13 @@ mod tests {
             temp.path().join("webhook-url.txt").display()
         ));
 
-        let outcome = send_webhook(&path, &endpoint, None, &AppLanguage::En, &[recorded_event(NOTIFICATION_EVENT_QUOTA_RESET)]);
+        let outcome = send_webhook(
+            &path,
+            &endpoint,
+            None,
+            &AppLanguage::En,
+            &[recorded_event(NOTIFICATION_EVENT_QUOTA_RESET)],
+        );
         assert_eq!(outcome.status, "sent");
         handler.join().expect("handler");
     }

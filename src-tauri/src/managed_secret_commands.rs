@@ -73,31 +73,25 @@ pub async fn get_managed_secrets_encryption_status(
     app: AppHandle,
 ) -> Result<ManagedSecretsEncryptionStatus, String> {
     let path = config_path_for_app(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        managed_secrets_encryption_status_for_path(&path)
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || managed_secrets_encryption_status_for_path(&path))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
 pub async fn enable_managed_secrets_encryption(app: AppHandle) -> Result<u32, String> {
     let path = config_path_for_app(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        enable_managed_secrets_encryption_for_path(&path)
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || enable_managed_secrets_encryption_for_path(&path))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
 pub async fn disable_managed_secrets_encryption(app: AppHandle) -> Result<u32, String> {
     let path = config_path_for_app(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        disable_managed_secrets_encryption_for_path(&path)
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || disable_managed_secrets_encryption_for_path(&path))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -121,8 +115,8 @@ fn classify_provider_secrets(config_dir: &Path) -> Result<(u32, u32), String> {
     let mut plaintext_count = 0;
     let mut encrypted_count = 0;
     let mut classify = |path: &std::path::Path, label: &str| -> Result<(), String> {
-        let bytes = std::fs::read(path)
-            .map_err(|error| format!("Unable to read {label}: {error}"))?;
+        let bytes =
+            std::fs::read(path).map_err(|error| format!("Unable to read {label}: {error}"))?;
         if secret_encryption::is_encrypted_payload(&bytes) {
             encrypted_count += 1;
         } else {
@@ -131,7 +125,10 @@ fn classify_provider_secrets(config_dir: &Path) -> Result<(u32, u32), String> {
         Ok(())
     };
     for entry in store.list_provider_secret_entries()? {
-        classify(&entry.path, &format!("managed Provider secret {}", entry.reference_name()))?;
+        classify(
+            &entry.path,
+            &format!("managed Provider secret {}", entry.reference_name()),
+        )?;
     }
     for entry in store.list_user_secret_entries()? {
         classify(&entry.path, &format!("user secret file {}", entry.name))?;
@@ -163,8 +160,13 @@ mod tests {
     }
 
     fn read_storage(config_path: &std::path::Path) -> (SecretStorageMode, bool) {
-        let config = load_or_create_config(config_path).expect("load config").config;
-        (config.secrets_storage, config.secrets_encryption_prompt_pending)
+        let config = load_or_create_config(config_path)
+            .expect("load config")
+            .config;
+        (
+            config.secrets_storage,
+            config.secrets_encryption_prompt_pending,
+        )
     }
 
     fn secret_bytes(temp: &tempfile::TempDir, provider: &str, parameter: &str) -> Vec<u8> {
@@ -182,8 +184,7 @@ mod tests {
     fn status_counts_plaintext_and_encrypted_secrets() {
         let temp = tempfile::tempdir().expect("temp dir");
         let path = plaintext_upgrade_config(&temp);
-        let plaintext_store =
-            ManagedSecretStore::new(temp.path(), SecretStorageMode::Plaintext);
+        let plaintext_store = ManagedSecretStore::new(temp.path(), SecretStorageMode::Plaintext);
         plaintext_store
             .write("provider-a", "API_KEY", "one")
             .expect("plaintext secret");
@@ -194,8 +195,7 @@ mod tests {
         std::fs::write(temp.path().join("secrets").join("USER_KEY.txt"), "user-one")
             .expect("plaintext user secret");
 
-        let status =
-            managed_secrets_encryption_status_for_path(&path).expect("status");
+        let status = managed_secrets_encryption_status_for_path(&path).expect("status");
 
         assert_eq!(status.storage, SecretStorageMode::Plaintext);
         assert!(status.prompt_pending);
@@ -214,20 +214,18 @@ mod tests {
         let user_secret = temp.path().join("secrets").join("USER_KEY.txt");
         std::fs::write(&user_secret, "user-one").expect("plaintext user secret");
 
-        let migrated =
-            enable_managed_secrets_encryption_for_path(&path).expect("enable");
+        let migrated = enable_managed_secrets_encryption_for_path(&path).expect("enable");
 
         assert_eq!(migrated, 2);
         assert!(secret_encryption::is_encrypted_payload(&secret_bytes(
-            &temp, "provider-a", "API_KEY"
+            &temp,
+            "provider-a",
+            "API_KEY"
         )));
         assert!(secret_encryption::is_encrypted_payload(
             &std::fs::read(&user_secret).expect("user secret file")
         ));
-        assert_eq!(
-            read_storage(&path),
-            (SecretStorageMode::Encrypted, false)
-        );
+        assert_eq!(read_storage(&path), (SecretStorageMode::Encrypted, false));
     }
 
     #[test]
@@ -242,21 +240,19 @@ mod tests {
             .write("provider-a", "API_KEY", "one")
             .expect("encrypted secret");
 
-        let decrypted =
-            disable_managed_secrets_encryption_for_path(&path).expect("disable");
+        let decrypted = disable_managed_secrets_encryption_for_path(&path).expect("disable");
 
         assert_eq!(decrypted, 1);
         assert!(!secret_encryption::is_encrypted_payload(&secret_bytes(
-            &temp, "provider-a", "API_KEY"
+            &temp,
+            "provider-a",
+            "API_KEY"
         )));
         assert_eq!(
             String::from_utf8(secret_bytes(&temp, "provider-a", "API_KEY")).expect("utf8"),
             "one"
         );
-        assert_eq!(
-            read_storage(&path),
-            (SecretStorageMode::Plaintext, false)
-        );
+        assert_eq!(read_storage(&path), (SecretStorageMode::Plaintext, false));
     }
 
     #[test]
@@ -269,12 +265,11 @@ mod tests {
 
         dismiss_managed_secrets_encryption_prompt_for_path(&path).expect("dismiss");
 
-        assert_eq!(
-            read_storage(&path),
-            (SecretStorageMode::Plaintext, false)
-        );
+        assert_eq!(read_storage(&path), (SecretStorageMode::Plaintext, false));
         assert!(!secret_encryption::is_encrypted_payload(&secret_bytes(
-            &temp, "provider-a", "API_KEY"
+            &temp,
+            "provider-a",
+            "API_KEY"
         )));
     }
 }

@@ -843,8 +843,8 @@ fn read_child_stdout(stdout: impl Read) -> Result<CapturedPipe, String> {
     if let Err(error) = std::str::from_utf8(&bytes) {
         bytes.truncate(error.valid_up_to());
     }
-    let output = String::from_utf8(bytes)
-        .map_err(|_| "stream did not contain valid UTF-8".to_string())?;
+    let output =
+        String::from_utf8(bytes).map_err(|_| "stream did not contain valid UTF-8".to_string())?;
     Ok((output, true))
 }
 
@@ -1104,10 +1104,7 @@ pub(crate) fn selected_auth_method<'a>(
 ) -> Option<&'a crate::provider_auth::MethodSpec> {
     let methods = manifest.auth.as_ref()?.methods.as_ref()?;
     let selected = env_vars.get(&methods.field)?.trim();
-    methods
-        .list
-        .iter()
-        .find(|method| method.id == selected)
+    methods.list.iter().find(|method| method.id == selected)
 }
 
 #[cfg(test)]
@@ -1203,7 +1200,11 @@ mod auth_method_env_tests {
         }))
         .expect("manifest");
         manifest.parameters = vec![
-            parameter("ACME_CREDENTIAL_SOURCE", "select", &["account", "local", "manual"]),
+            parameter(
+                "ACME_CREDENTIAL_SOURCE",
+                "select",
+                &["account", "local", "manual"],
+            ),
             parameter("ACME_API_TOKEN", "secret", &[]),
         ];
         manifest
@@ -1230,9 +1231,8 @@ mod auth_method_env_tests {
         let temp = tempfile::tempdir().expect("temp dir");
         let manifest = manifest();
         for source in ["account", "local"] {
-            let resolved =
-                resolve_provider_env(&manifest, &env(Some(source)), temp.path())
-                    .expect("the unused binding is not resolved");
+            let resolved = resolve_provider_env(&manifest, &env(Some(source)), temp.path())
+                .expect("the unused binding is not resolved");
             assert!(!resolved.contains_key("ACME_API_TOKEN"), "{source}");
             assert_eq!(
                 resolved.get("ACME_CREDENTIAL_SOURCE").map(String::as_str),
@@ -1262,7 +1262,9 @@ mod auth_method_env_tests {
         let temp = tempfile::tempdir().expect("temp dir");
         let mut manifest = manifest();
         manifest.auth = None;
-        manifest.permissions.retain(|permission| permission != "auth:session");
+        manifest
+            .permissions
+            .retain(|permission| permission != "auth:session");
         let plain = HashMap::from([("ACME_API_TOKEN".to_string(), "literal".to_string())]);
         let resolved = resolve_provider_env(&manifest, &plain, temp.path()).expect("resolved");
         assert_eq!(
@@ -1277,7 +1279,10 @@ mod auth_method_env_tests {
         crate::remote_provider::validate_remote_manifest(&manifest)
             .map_err(|error: RemoteProviderError| error.to_string())
             .expect("the official manifest is valid");
-        let methods = manifest.auth.as_ref().and_then(|auth| auth.methods.as_ref());
+        let methods = manifest
+            .auth
+            .as_ref()
+            .and_then(|auth| auth.methods.as_ref());
         let methods = methods.expect("the official manifest declares methods");
         let field = manifest
             .parameters
@@ -1289,7 +1294,10 @@ mod auth_method_env_tests {
             assert!(field.options.contains(&method.id), "{}", method.id);
             for name in &method.fields {
                 assert!(
-                    manifest.parameters.iter().any(|parameter| parameter.name == *name),
+                    manifest
+                        .parameters
+                        .iter()
+                        .any(|parameter| parameter.name == *name),
                     "{name} must stay in the manifest"
                 );
             }
@@ -1383,8 +1391,8 @@ mod auth_method_env_tests {
     #[test]
     fn automatic_and_local_choices_read_the_local_credentials_file() {
         for env in [&[][..], &[("CODEX_CREDENTIAL_SOURCE", "local")][..]] {
-            let result = run_official_script(env, READABLE_AUTH_FILE, false)
-                .expect("usage is read");
+            let result =
+                run_official_script(env, READABLE_AUTH_FILE, false).expect("usage is read");
             assert_eq!(used_authorization(&result), "Bearer file-token", "{env:?}");
         }
     }
@@ -1395,8 +1403,8 @@ mod auth_method_env_tests {
             ("CODEX_CREDENTIAL_SOURCE", "manual"),
             ("CODEX_ACCESS_TOKEN", "manual-token"),
         ];
-        let result = run_official_script(&entered, READABLE_AUTH_FILE, false)
-            .expect("usage is read");
+        let result =
+            run_official_script(&entered, READABLE_AUTH_FILE, false).expect("usage is read");
         assert_eq!(used_authorization(&result), "Bearer manual-token");
 
         let empty = [("CODEX_CREDENTIAL_SOURCE", "manual")];
@@ -1417,14 +1425,16 @@ mod auth_method_env_tests {
     fn the_local_choice_reports_missing_credentials_instead_of_falling_back() {
         let local = [("CODEX_CREDENTIAL_SOURCE", "local")];
         let error = run_official_script(&local, "not json", false).expect_err("no local file");
-        assert!(error.contains("Local Codex credentials were not found"), "{error}");
+        assert!(
+            error.contains("Local Codex credentials were not found"),
+            "{error}"
+        );
     }
 
     #[test]
     fn the_sign_in_choice_reads_through_the_host_session_or_says_sign_in_is_needed() {
         let chosen = [("CODEX_CREDENTIAL_SOURCE", "chatgpt")];
-        let result = run_official_script(&chosen, READABLE_AUTH_FILE, true)
-            .expect("usage is read");
+        let result = run_official_script(&chosen, READABLE_AUTH_FILE, true).expect("usage is read");
         assert_eq!(
             used_authorization(&result),
             "session https://chatgpt.com/backend-api/wham/usage"
@@ -1593,8 +1603,7 @@ impl ProcessTree {
             let configured = SetInformationJobObject(
                 job,
                 JobObjectExtendedLimitInformation,
-                &limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-                    as *const std::ffi::c_void,
+                &limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION as *const std::ffi::c_void,
                 std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
             );
             if configured == 0 {
@@ -1633,7 +1642,12 @@ impl Drop for ProcessTree {
 #[cfg(windows)]
 fn kill_process_tree_with_taskkill(pid: u32) {
     let mut command = Command::new("taskkill");
-    command.args(["/PID".to_string(), pid.to_string(), "/T".to_string(), "/F".to_string()]);
+    command.args([
+        "/PID".to_string(),
+        pid.to_string(),
+        "/T".to_string(),
+        "/F".to_string(),
+    ]);
     command.stdin(Stdio::null());
     command.stdout(Stdio::null());
     command.stderr(Stdio::null());
@@ -3234,7 +3248,9 @@ main = (qb) => providerMain({{
             Ok(true) => {}
             Ok(false) => panic!(
                 "the grandchild kept beating after the timeout: {} bytes",
-                std::fs::metadata(&heartbeat_path).map(|meta| meta.len()).unwrap_or(0)
+                std::fs::metadata(&heartbeat_path)
+                    .map(|meta| meta.len())
+                    .unwrap_or(0)
             ),
             Err(()) => eprintln!("grandchild never produced a heartbeat before the kill"),
         }
@@ -3351,7 +3367,10 @@ main = (qb) => providerMain({{
             "{} bytes captured",
             captured.len()
         );
-        assert!(captured.contains("noisy stderr line"), "the stderr tail is kept: {captured:?}");
+        assert!(
+            captured.contains("noisy stderr line"),
+            "the stderr tail is kept: {captured:?}"
+        );
         assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
     }
 
@@ -3383,13 +3402,9 @@ main = (qb) => providerMain({{
         assert!(truncated, "the stream never ends, so the cap must hit");
         assert_eq!(output.len(), MAX_CAPTURED_STDOUT_BYTES - 1);
         assert!(output.starts_with('x'));
-        assert!(output
-            .chars()
-            .skip(1)
-            .all(|character| character == 'é'));
+        assert!(output.chars().skip(1).all(|character| character == 'é'));
 
-        let (small, truncated) =
-            read_child_stdout(&b"{\"windows\":[]}"[..]).expect("read stdout");
+        let (small, truncated) = read_child_stdout(&b"{\"windows\":[]}"[..]).expect("read stdout");
         assert_eq!(small, "{\"windows\":[]}");
         assert!(!truncated);
 

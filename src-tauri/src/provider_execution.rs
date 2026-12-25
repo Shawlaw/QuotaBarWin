@@ -486,7 +486,10 @@ pub(crate) fn provider_updated_at_reason(
     None
 }
 
-pub(crate) fn reset_at_reason(previous: &QuotaWindow, candidate: &QuotaWindow) -> Option<VerificationReason> {
+pub(crate) fn reset_at_reason(
+    previous: &QuotaWindow,
+    candidate: &QuotaWindow,
+) -> Option<VerificationReason> {
     let Some(candidate_reset_at) = candidate.reset_at.as_deref() else {
         return None;
     };
@@ -597,8 +600,9 @@ pub(crate) fn run_provider_config(
         } if enabled => {
             // The cache always resolves beside the active config; the
             // persisted providerDir is migration bookkeeping only.
-            let provider_dir =
-                crate::remote_provider_commands::remote_provider_dir_for_config_dir(config_dir, &id);
+            let provider_dir = crate::remote_provider_commands::remote_provider_dir_for_config_dir(
+                config_dir, &id,
+            );
             run_remote_provider(
                 &id,
                 &name,
@@ -632,7 +636,9 @@ mod tests {
     use crate::config::ProviderConfig;
     use crate::quota::{ProviderDiagnostics, ProviderSnapshot};
     use crate::refresh_seams::InstanceRunner;
-    use crate::refresh_test_support::{broken_remote_provider, remote_provider, verification_snapshot};
+    use crate::refresh_test_support::{
+        broken_remote_provider, remote_provider, verification_snapshot,
+    };
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn write_provider_source(temp: &tempfile::TempDir, id: &str, source: &str) {
@@ -647,8 +653,7 @@ mod tests {
     }
 
     fn log_contents(config_path: &Path) -> String {
-        std::fs::read_to_string(config_path.with_file_name("quotabarwin.log"))
-            .expect("read log")
+        std::fs::read_to_string(config_path.with_file_name("quotabarwin.log")).expect("read log")
     }
 
     /// A task for a real cached Provider, with the active config directory
@@ -699,7 +704,10 @@ mod tests {
         );
         // But it logs through the task's own sink.
         let log = log_contents(&task.config_path);
-        assert!(log.contains("remote provider run started name=Remote A runtime=node"), "{log}");
+        assert!(
+            log.contains("remote provider run started name=Remote A runtime=node"),
+            "{log}"
+        );
     }
 
     #[test]
@@ -851,7 +859,10 @@ mod tests {
         assert!(log.contains(
             "quota verification detected id=remote-a windowId=5h reason=optimistic-percent-jump action=confirm"
         ), "{log}");
-        assert!(log.contains("quota verification refresh started providerId=remote-a candidates=1"), "{log}");
+        assert!(
+            log.contains("quota verification refresh started providerId=remote-a candidates=1"),
+            "{log}"
+        );
         assert!(log.contains(
             "quota verification finished id=remote-a windowId=5h reason=optimistic-percent-jump outcome=confirmed"
         ), "{log}");
@@ -859,15 +870,15 @@ mod tests {
 
     #[test]
     fn a_panic_inside_the_run_becomes_a_redacted_run_failure() {
-        let payload = catch_unwind(|| panic!("token=fake-credential-value"))
-            .expect_err("the closure panics");
+        let payload =
+            catch_unwind(|| panic!("token=fake-credential-value")).expect_err("the closure panics");
         assert_eq!(
             panic_message(payload.as_ref()),
             "token=[REDACTED]",
             "the panic message is redacted before it reaches the coordinator"
         );
-        let string_payload = catch_unwind(|| panic!("{}", "plain message"))
-            .expect_err("the closure panics");
+        let string_payload =
+            catch_unwind(|| panic!("{}", "plain message")).expect_err("the closure panics");
         assert_eq!(panic_message(string_payload.as_ref()), "plain message");
     }
 
@@ -951,7 +962,11 @@ mod tests {
         assert_eq!(max_active.load(Ordering::SeqCst), 2, "both runs overlapped");
         for id in ["iso-a", "iso-b"] {
             assert!(
-                temp.path().join("providers").join("remote").join(format!("started-{id}")).is_file(),
+                temp.path()
+                    .join("providers")
+                    .join("remote")
+                    .join(format!("started-{id}"))
+                    .is_file(),
                 "{id} started"
             );
         }
@@ -1085,7 +1100,11 @@ mod tests {
                 .collect()
         });
 
-        assert_eq!(max_active.load(Ordering::SeqCst), 2, "both engines ran at once");
+        assert_eq!(
+            max_active.load(Ordering::SeqCst),
+            2,
+            "both engines ran at once"
+        );
         let label_for = |id: &str| {
             results
                 .iter()
@@ -1101,9 +1120,14 @@ mod tests {
             assert_eq!(row.status, "ok", "{id}: {:?}", row.error);
             let metadata = row.metadata.as_ref().expect("metadata");
             assert_eq!(metadata["provider"], serde_json::json!(id));
-            assert_eq!(metadata["tokenTail"], serde_json::json!(row.windows[0].label.split(':').next_back().unwrap_or("")));
             assert_eq!(
-                row.diagnostics.as_ref().and_then(|d| d.command_path.as_deref()),
+                metadata["tokenTail"],
+                serde_json::json!(row.windows[0].label.split(':').next_back().unwrap_or(""))
+            );
+            assert_eq!(
+                row.diagnostics
+                    .as_ref()
+                    .and_then(|d| d.command_path.as_deref()),
                 Some("builtin-js")
             );
         }

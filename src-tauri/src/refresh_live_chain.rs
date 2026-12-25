@@ -80,9 +80,7 @@ const T3_GEN2: &str = "2026-11-30T10:03:00.600Z";
 /// Every `updatedAt` a live row may carry: the seed plus the stamps the
 /// Provider scripts read from their `stamp.txt`. Anything else means a script
 /// leaked wall-clock time into the rows.
-const KNOWN_ROW_STAMPS: [&str; 8] = [
-    SEED_ROW_AT, T1, T1_D, T1_A, T2, T2_A, T3, T3_GEN2,
-];
+const KNOWN_ROW_STAMPS: [&str; 8] = [SEED_ROW_AT, T1, T1_D, T1_A, T2, T2_A, T3, T3_GEN2];
 
 const FIXTURE_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -205,7 +203,11 @@ fn describe(view: &RefreshView) -> String {
                 round.refresh_id,
                 round.terminal,
                 round.total,
-                if round.finished_at.is_some() { "(done)" } else { "" }
+                if round.finished_at.is_some() {
+                    "(done)"
+                } else {
+                    ""
+                }
             )
         })
         .collect();
@@ -213,7 +215,9 @@ fn describe(view: &RefreshView) -> String {
         "  revision {} presentation {} refreshedAt={:?} rounds[{}] instances[{}]",
         view.revision,
         view.config_presentation_revision,
-        view.snapshot.as_ref().map(|snapshot| snapshot.refreshed_at.as_str()),
+        view.snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.refreshed_at.as_str()),
         rounds.join(", "),
         instances.join(", ")
     )
@@ -346,7 +350,10 @@ fn normalize_node(value: &mut Value, key: &str) {
 /// Machine-readable summary of one envelope, derived from the normalized view,
 /// that the frontend live tests replay against the real DOM.
 fn assert_block(view: &Value) -> Value {
-    let rows = view["snapshot"]["providers"].as_array().cloned().unwrap_or_default();
+    let rows = view["snapshot"]["providers"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     let mut row_map = Map::new();
     for row in &rows {
         let id = row["id"].as_str().unwrap_or_default().to_string();
@@ -365,26 +372,28 @@ fn assert_block(view: &Value) -> Value {
     }
     let mut instance_map = Map::new();
     for instance in view["instances"].as_array().cloned().unwrap_or_default() {
-        let id = instance["instanceId"].as_str().unwrap_or_default().to_string();
+        let id = instance["instanceId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
         let has_row = row_map.contains_key(&id);
-        instance_map.insert(
-            id,
-            {
-                let mut entry = Map::new();
-                for key in ["generation", "phase", "outcome", "stale", "lastError"] {
-                    if let Some(value) = instance.get(key) {
-                        entry.insert(key.to_string(), value.clone());
-                    }
+        instance_map.insert(id, {
+            let mut entry = Map::new();
+            for key in ["generation", "phase", "outcome", "stale", "lastError"] {
+                if let Some(value) = instance.get(key) {
+                    entry.insert(key.to_string(), value.clone());
                 }
-                entry.insert("hasRow".to_string(), Value::Bool(has_row));
-                Value::Object(entry)
-            },
-        );
+            }
+            entry.insert("hasRow".to_string(), Value::Bool(has_row));
+            Value::Object(entry)
+        });
     }
     let active = view["rounds"].as_array().is_some_and(|rounds| {
         rounds.iter().any(|round| {
             round["terminal"].as_u64().is_some_and(|terminal| {
-                round["total"].as_u64().is_some_and(|total| terminal < total)
+                round["total"]
+                    .as_u64()
+                    .is_some_and(|total| terminal < total)
             })
         })
     });
@@ -741,12 +750,15 @@ fn seed_disk_cache(config_path: &Path) {
         "../../fixtures/expected/refresh-view/01-pending.json"
     ))
     .expect("01-pending.json parses");
-    let snapshot: AppSnapshot = serde_json::from_value(fixture["snapshot"].clone())
-        .expect("legacy AppSnapshot");
+    let snapshot: AppSnapshot =
+        serde_json::from_value(fixture["snapshot"].clone()).expect("legacy AppSnapshot");
     assert_eq!(snapshot.refreshed_at, SEED_REFRESHED_AT);
     let path = snapshot_cache_path_for_config_path(config_path);
-    fs::write(path, serde_json::to_string_pretty(&snapshot).expect("serialize"))
-        .expect("seed disk cache");
+    fs::write(
+        path,
+        serde_json::to_string_pretty(&snapshot).expect("serialize"),
+    )
+    .expect("seed disk cache");
 }
 
 fn with_name(mut provider: ProviderConfig, name: &str) -> ProviderConfig {
@@ -807,7 +819,9 @@ fn run_scenario(live: &mut Live) -> Recorder {
         |view| {
             view.rounds.len() == 1
                 && round(view, 1).terminal == 0
-                && IDS.iter().all(|id| phase(view, id) == InstancePhase::Running)
+                && IDS
+                    .iter()
+                    .all(|id| phase(view, id) == InstancePhase::Running)
         },
     );
     assert_eq!(
@@ -840,7 +854,11 @@ fn run_scenario(live: &mut Live) -> Recorder {
     for id in ["fixture-a", "fixture-b", "fixture-d"] {
         assert_eq!(phase(&c_accepted, id), InstancePhase::Running, "{id} held");
     }
-    assert_eq!(refreshed_at(&c_accepted), SEED_REFRESHED_AT, "partial commit");
+    assert_eq!(
+        refreshed_at(&c_accepted),
+        SEED_REFRESHED_AT,
+        "partial commit"
+    );
 
     live.set_now(T1_D);
     live.release("fixture-d", 1);
@@ -908,7 +926,11 @@ fn run_scenario(live: &mut Live) -> Recorder {
     let b = row(&finished, "fixture-b").expect("b keeps its row");
     assert_eq!(b.status, "stale");
     assert_eq!(b.windows[0].used_percent, Some(70.0));
-    assert_eq!(b.updated_at.as_deref(), Some(SEED_ROW_AT), "original updatedAt");
+    assert_eq!(
+        b.updated_at.as_deref(),
+        Some(SEED_ROW_AT),
+        "original updatedAt"
+    );
     assert_eq!(
         b.error.as_deref(),
         Some("Remote provider exited with a non-zero status")
@@ -928,12 +950,26 @@ fn run_scenario(live: &mut Live) -> Recorder {
     assert!(b_instance.stale);
     assert_eq!(b_instance.last_success_at.as_deref(), Some(SEED_ROW_AT));
     let first_round = round(&finished, 1);
-    assert_eq!((first_round.terminal, first_round.accepted, first_round.failed), (4, 3, 1));
+    assert_eq!(
+        (
+            first_round.terminal,
+            first_round.accepted,
+            first_round.failed
+        ),
+        (4, 3, 1)
+    );
     assert_eq!(first_round.finished_at.as_deref(), Some(T1_B));
-    assert_eq!(refreshed_at(&finished), T1_B, "refreshedAt moves with the round");
+    assert_eq!(
+        refreshed_at(&finished),
+        T1_B,
+        "refreshedAt moves with the round"
+    );
     live.await_round(first);
     let disk = live.disk_cache();
-    assert_eq!(disk.refreshed_at, T1_B, "the real writer persisted the round");
+    assert_eq!(
+        disk.refreshed_at, T1_B,
+        "the real writer persisted the round"
+    );
     assert_eq!(disk.providers[1].status, "stale");
 
     // ---- Round 2: presentation-only change while A is held ----
@@ -950,7 +986,11 @@ fn run_scenario(live: &mut Live) -> Recorder {
         IDS.map(|id| used_percent(&settled, id)),
         [Some(75.0), Some(70.0), Some(55.0), Some(45.0)]
     );
-    assert_eq!(row(&settled, "fixture-b").unwrap().status, "ok", "B recovered");
+    assert_eq!(
+        row(&settled, "fixture-b").unwrap().status,
+        "ok",
+        "B recovered"
+    );
     assert!(!round_finished(&settled, 2));
 
     // Rename B and move it first: presentation only, so nothing is bumped or
@@ -963,7 +1003,10 @@ fn run_scenario(live: &mut Live) -> Recorder {
         "Round 2: B renamed and moved first while A is still running; rows kept",
         |view| view.config_presentation_revision == 2,
     );
-    assert_eq!(row_ids(&presentation), ["fixture-b", "fixture-a", "fixture-c", "fixture-d"]);
+    assert_eq!(
+        row_ids(&presentation),
+        ["fixture-b", "fixture-a", "fixture-c", "fixture-d"]
+    );
     assert_eq!(row(&presentation, "fixture-b").unwrap().name, RENAMED_B);
     assert_eq!(phase(&presentation, "fixture-a"), InstancePhase::Running);
     assert_eq!(generation(&presentation, "fixture-a"), 1);
@@ -979,7 +1022,9 @@ fn run_scenario(live: &mut Live) -> Recorder {
     );
     assert_eq!(round(&second_finished, 2).accepted, 4);
     assert_eq!(refreshed_at(&second_finished), T2_A);
-    assert!(IDS.iter().all(|id| phase(&second_finished, id) == InstancePhase::Idle));
+    assert!(IDS
+        .iter()
+        .all(|id| phase(&second_finished, id) == InstancePhase::Idle));
     live.await_round(second);
 
     // ---- Round 3: identity change of A while its old flight runs ----
@@ -998,7 +1043,12 @@ fn run_scenario(live: &mut Live) -> Recorder {
     // (urgently flushed to disk before the view is published). A's running
     // generation-1 flight is not killed; it ends as superseded at commit.
     let [b, a, c, d] = live.providers.clone().try_into().expect("four providers");
-    live.save_and_notify(vec![b, with_env_var(a, "FIXTURE_ACCOUNT", "fake-account-2"), c, d]);
+    live.save_and_notify(vec![
+        b,
+        with_env_var(a, "FIXTURE_ACCOUNT", "fake-account-2"),
+        c,
+        d,
+    ]);
     let generation_change = recorder.record(
         "09",
         "09-generation-change.json",
@@ -1006,17 +1056,34 @@ fn run_scenario(live: &mut Live) -> Recorder {
         |view| generation(view, "fixture-a") == 2,
     );
     assert_eq!(phase(&generation_change, "fixture-a"), InstancePhase::Idle);
-    assert_eq!(outcome(&generation_change, "fixture-a"), Some(TerminalOutcome::Superseded));
+    assert_eq!(
+        outcome(&generation_change, "fixture-a"),
+        Some(TerminalOutcome::Superseded)
+    );
     assert!(instance(&generation_change, "fixture-a").row_ids.is_empty());
-    assert!(instance(&generation_change, "fixture-a").last_success_at.is_none());
-    assert_eq!(row_ids(&generation_change), ["fixture-b", "fixture-c", "fixture-d"]);
-    assert!(!round_finished(&generation_change, 3), "the old flight still runs");
+    assert!(instance(&generation_change, "fixture-a")
+        .last_success_at
+        .is_none());
+    assert_eq!(
+        row_ids(&generation_change),
+        ["fixture-b", "fixture-c", "fixture-d"]
+    );
+    assert!(
+        !round_finished(&generation_change, 3),
+        "the old flight still runs"
+    );
     assert_eq!(refreshed_at(&generation_change), T2_A);
     assert!(
-        live.disk_cache().providers.iter().all(|row| row.id != "fixture-a"),
+        live.disk_cache()
+            .providers
+            .iter()
+            .all(|row| row.id != "fixture-a"),
         "the dropped rows reached disk before the view was published"
     );
-    assert!(live.gate.is_held(&live.key), "the owner lease spans the round");
+    assert!(
+        live.gate.is_held(&live.key),
+        "the owner lease spans the round"
+    );
 
     // A provider ticket for A queues generation 2 behind the live generation-1
     // worker; the instance never overlaps with itself.
@@ -1029,10 +1096,16 @@ fn run_scenario(live: &mut Live) -> Recorder {
         |view| phase(view, "fixture-a") == InstancePhase::Queued,
     );
     assert_eq!(generation(&queued, "fixture-a"), 2);
-    assert_eq!(outcome(&queued, "fixture-a"), Some(TerminalOutcome::Superseded));
+    assert_eq!(
+        outcome(&queued, "fixture-a"),
+        Some(TerminalOutcome::Superseded)
+    );
     assert!(instance(&queued, "fixture-a").row_ids.is_empty());
     assert_eq!(round(&queued, 3).terminal, 3);
-    assert_eq!((round(&queued, 4).total, round(&queued, 4).terminal), (1, 0));
+    assert_eq!(
+        (round(&queued, 4).total, round(&queued, 4).terminal),
+        (1, 0)
+    );
     assert_eq!(round(&queued, 4).target_id.as_deref(), Some("fixture-a"));
     assert_eq!(live.runs("fixture-a"), 3, "generation 2 did not start yet");
 
@@ -1047,10 +1120,20 @@ fn run_scenario(live: &mut Live) -> Recorder {
         |view| round_finished(view, 3),
     );
     let third_round = round(&superseded, 3);
-    assert_eq!((third_round.terminal, third_round.accepted, third_round.superseded), (4, 3, 1));
+    assert_eq!(
+        (
+            third_round.terminal,
+            third_round.accepted,
+            third_round.superseded
+        ),
+        (4, 3, 1)
+    );
     assert_eq!(phase(&superseded, "fixture-a"), InstancePhase::Queued);
     assert_eq!(generation(&superseded, "fixture-a"), 2);
-    assert!(row(&superseded, "fixture-a").is_none(), "old rows never land");
+    assert!(
+        row(&superseded, "fixture-a").is_none(),
+        "old rows never land"
+    );
     assert_eq!(refreshed_at(&superseded), T3_SUPERSEDED);
     live.await_round(third);
 
@@ -1059,7 +1142,9 @@ fn run_scenario(live: &mut Live) -> Recorder {
         "12",
         "12-gen2-running.json",
         "Generation 2 starts once the old worker has exited; A is a placeholder again",
-        |view| phase(view, "fixture-a") == InstancePhase::Running && generation(view, "fixture-a") == 2,
+        |view| {
+            phase(view, "fixture-a") == InstancePhase::Running && generation(view, "fixture-a") == 2
+        },
     );
     assert!(row(&gen2_running, "fixture-a").is_none());
     live.wait_started("fixture-a", 4);
@@ -1075,7 +1160,10 @@ fn run_scenario(live: &mut Live) -> Recorder {
         |view| round_finished(view, 4),
     );
     assert_eq!(generation(&gen2_accepted, "fixture-a"), 2);
-    assert_eq!(outcome(&gen2_accepted, "fixture-a"), Some(TerminalOutcome::Accepted));
+    assert_eq!(
+        outcome(&gen2_accepted, "fixture-a"),
+        Some(TerminalOutcome::Accepted)
+    );
     assert_eq!(used_percent(&gen2_accepted, "fixture-a"), Some(40.0));
     assert_eq!(
         row_ids(&gen2_accepted),
@@ -1088,8 +1176,14 @@ fn run_scenario(live: &mut Live) -> Recorder {
     // The real recorder saw the transitions (provider-error for B, then its
     // recovery) and the real writer persisted the final revision.
     let history = crate::quota_events::read_events(&live.config_path).expect("event history");
-    assert!(history.iter().any(|event| event.event_type == "provider-error" && event.provider_id.as_deref() == Some("fixture-b")));
-    assert!(history.iter().any(|event| event.event_type == "provider-recovered" && event.provider_id.as_deref() == Some("fixture-b")));
+    assert!(history
+        .iter()
+        .any(|event| event.event_type == "provider-error"
+            && event.provider_id.as_deref() == Some("fixture-b")));
+    assert!(history
+        .iter()
+        .any(|event| event.event_type == "provider-recovered"
+            && event.provider_id.as_deref() == Some("fixture-b")));
     assert!(live.events.last_recorded_revision(&live.key).is_some());
     assert_eq!(
         live.writer.last_persisted_revision(&live.key),
@@ -1097,7 +1191,11 @@ fn run_scenario(live: &mut Live) -> Recorder {
         "every accepted revision reached disk"
     );
     assert_eq!(live.runs("fixture-a"), 4);
-    assert_eq!(live.runs("fixture-b"), 5, "3 failed attempts, then two accepted runs");
+    assert_eq!(
+        live.runs("fixture-b"),
+        5,
+        "3 failed attempts, then two accepted runs"
+    );
     assert_eq!(live.runs("fixture-c"), 3);
     assert_eq!(live.runs("fixture-d"), 3);
     recorder
@@ -1112,11 +1210,11 @@ fn verify_or_write(recordings: &[Recording], manifest: Value) {
         fs::create_dir_all(dir).expect("create fixture dir");
         for entry in fs::read_dir(dir).expect("list fixture dir") {
             let path = entry.expect("entry").path();
-            if path.extension().is_some_and(|extension| extension == "json")
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "json")
                 && path.file_name().is_some_and(|name| {
-                    recordings
-                        .iter()
-                        .all(|recording| name != recording.file)
+                    recordings.iter().all(|recording| name != recording.file)
                         && name != MANIFEST_FILE
                 })
             {
@@ -1170,7 +1268,9 @@ fn first_difference(expected: &Value, committed: &Value, path: &str) -> Option<S
                             return Some(difference);
                         }
                     }
-                    None => return Some(format!("{path}.{key}: missing from the committed fixture")),
+                    None => {
+                        return Some(format!("{path}.{key}: missing from the committed fixture"))
+                    }
                 }
             }
             committed_map

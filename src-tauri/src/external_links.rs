@@ -112,14 +112,20 @@ mod tests {
 
     #[test]
     fn external_links_allow_only_non_empty_http_urls() {
-        assert!(is_allowed_external_link_url("https://platform.example.com/docs"));
+        assert!(is_allowed_external_link_url(
+            "https://platform.example.com/docs"
+        ));
         assert!(is_allowed_external_link_url("http://example.com"));
         assert!(is_allowed_external_link_url("HTTPS://EXAMPLE.COM/KEYS"));
 
         assert!(!is_allowed_external_link_url("https://"));
         assert!(!is_allowed_external_link_url(""));
-        assert!(!is_allowed_external_link_url("file:///C:/Windows/System32/calc.exe"));
-        assert!(!is_allowed_external_link_url("ms-settings:windows-defender"));
+        assert!(!is_allowed_external_link_url(
+            "file:///C:/Windows/System32/calc.exe"
+        ));
+        assert!(!is_allowed_external_link_url(
+            "ms-settings:windows-defender"
+        ));
         assert!(!is_allowed_external_link_url("javascript:alert(1)"));
         assert!(!is_allowed_external_link_url("\\\\localhost\\share"));
     }
