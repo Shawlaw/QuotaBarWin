@@ -2,6 +2,10 @@
 
 This file records user-visible changes in QuotaBarWin. Simplified Chinese counterpart: [CHANGELOG.md](CHANGELOG.md).
 
+## [1.14.1] - 2026-12-25
+
+<!-- no-note 2f9ff83: internal Rust formatting toolchain and CI maintenance with no user-visible change. -->
+
 ## [1.14.0] - 2026-12-25
 
 ### Fixed

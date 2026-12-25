@@ -1,1 +1,1 @@
-QuotaBarWin CLI 1.14.0(4c5f04f)
+QuotaBarWin CLI 1.14.1(2f9ff83)
